@@ -19,6 +19,31 @@ else
     echo "[OK] luci-app-airoha-npu is present"
 fi
 
+# 1.1 替换 golang 包为 sbwml/packages_lang_golang 27.x
+# 参照 OpenWRT-CI diy_p3.sh：upstream feeds 自带的 golang 版本较旧，
+# 编译 tailscale/honk 等新版 Go 程序时需要升级（同时避免 bootstrap 自举过久）。
+# 注意：本步必须在 feeds update 之后执行，否则 feeds 会重新拉回旧版。
+GOLANG_DIR="./feeds/packages/lang/golang"
+if [ -d "$GOLANG_DIR" ]; then
+    echo "--> Replacing golang with sbwml/packages_lang_golang 27.x..."
+    # 先 clone 到临时目录，再 mv 过去，避免 rm 后 clone 失败导致目录缺失
+    golang_tmp="$(mktemp -d)"
+    if git clone --depth 1 -b 27.x https://github.com/sbwml/packages_lang_golang "$golang_tmp/golang"; then
+        rm -rf "$GOLANG_DIR"
+        mkdir -p "$(dirname "$GOLANG_DIR")"
+        mv "$golang_tmp/golang" "$GOLANG_DIR"
+        echo "[OK] golang 27.x replaced"
+        rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+    else
+        echo "Error: failed to clone packages_lang_golang" >&2
+        rm -rf "$golang_tmp"
+        exit 1
+    fi
+    rm -rf "$golang_tmp"
+else
+    echo "[SKIP] $GOLANG_DIR 不存在（feeds 尚未 update）"
+fi
+
 # 2. 清理历史遗留 Momo 组件
 rm -rf ./package/luci-app-momo 2>/dev/null || true
 echo "[OK] Momo package removed, Honk & Tailscale ready"
@@ -36,6 +61,42 @@ if [ ! -d "./package/luci-theme-footstrap" ]; then
     rm -rf "$tmp_theme"
 fi
 
+# 3.1 集成 MaoFan（猫点饭）主题与仪表盘 (maofan-data + luci-theme-maofan + luci-app-maofan)
+if [ ! -d "./package/maofan-data" ] || [ ! -d "./package/luci-theme-maofan" ] || [ ! -d "./package/luci-app-maofan" ]; then
+    echo "--> Importing huladabang/luci-theme-maofan packages..."
+    tmp_maofan="$(mktemp -d)"
+    git clone --depth 1 https://github.com/huladabang/luci-theme-maofan.git "$tmp_maofan/maofan"
+    for pkg in maofan-data luci-theme-maofan luci-app-maofan; do
+        if [ ! -f "$tmp_maofan/maofan/packages/$pkg/Makefile" ]; then
+            echo "Error: missing packages/$pkg in luci-theme-maofan" >&2
+            rm -rf "$tmp_maofan"
+            exit 1
+        fi
+        rm -rf "./package/$pkg"
+        cp -a "$tmp_maofan/maofan/packages/$pkg" "./package/$pkg"
+    done
+    chmod 0755 ./package/maofan-data/root/etc/init.d/maofan-collector \
+        ./package/maofan-data/root/usr/libexec/maofan-run \
+        ./package/maofan-data/root/usr/libexec/rpcd/maofan 2>/dev/null || true
+    chmod 0755 ./package/luci-theme-maofan/root/etc/uci-defaults/* 2>/dev/null || true
+    rm -rf "$tmp_maofan"
+    rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+fi
+
+# 3.2 集成 luci-app-netspeedtest（网络测速：iperf3 / librespeed / speedtest）
+if [ ! -d "./package/luci-app-netspeedtest" ]; then
+    echo "--> Cloning luci-app-netspeedtest..."
+    git clone --depth 1 --branch master --single-branch --no-checkout \
+        https://github.com/muink/luci-app-netspeedtest.git ./package/luci-app-netspeedtest
+    (
+        cd ./package/luci-app-netspeedtest
+        umask 022
+        git checkout
+    )
+else
+    echo "[OK] luci-app-netspeedtest is present"
+fi
+
 # 4. 集成 Kahen 精华：自动连接 autocore 温度检测至 LuCI 状态界面
 if [ -f "./scripts/integrate-temperature.py" ]; then
     echo "--> Running temperature integration..."
@@ -48,6 +109,14 @@ if [ -d "./feeds/pon_drivers" ] && [ -f "$TOP_DIR/patches/01-pon-drivers-epon-la
     echo "--> Applying EN7572 burst laser latch recovery patch to pon_drivers..."
     (cd feeds/pon_drivers && git apply --check "$TOP_DIR/patches/01-pon-drivers-epon-laser-recovery.patch" 2>/dev/null && git apply "$TOP_DIR/patches/01-pon-drivers-epon-laser-recovery.patch") || true
     ./scripts/feeds install -p pon_drivers -f || true
+fi
+
+if [ -d "./feeds/pon_drivers" ] && [ -f "$TOP_DIR/patches/05-pon-drivers-xgpon-rx-mbi-recovery.patch" ]; then
+    if ! grep -q "xgpon_rx_overrun_recovery" "./feeds/pon_drivers/airoha-xpon/src/airoha-xpon-xgpon.c" 2>/dev/null; then
+        echo "--> Applying XG-PON O5 RX MBI FIFO overrun recovery patch to pon_drivers..."
+        (cd feeds/pon_drivers && git apply --check "$TOP_DIR/patches/05-pon-drivers-xgpon-rx-mbi-recovery.patch" && git apply "$TOP_DIR/patches/05-pon-drivers-xgpon-rx-mbi-recovery.patch")
+    fi
+    ./scripts/feeds install -p pon_drivers -f
 fi
 
 if [ -d "./feeds/pon_userspace" ] && [ -f "$TOP_DIR/patches/02-pon-userspace-loid-padding-wire-view.patch" ]; then
