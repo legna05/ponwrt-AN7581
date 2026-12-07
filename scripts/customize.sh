@@ -19,6 +19,31 @@ else
     echo "[OK] luci-app-airoha-npu is present"
 fi
 
+# 1.1 替换 golang 包为 sbwml/packages_lang_golang 27.x
+# 参照 OpenWRT-CI diy_p3.sh：upstream feeds 自带的 golang 版本较旧，
+# 编译 tailscale/honk 等新版 Go 程序时需要升级（同时避免 bootstrap 自举过久）。
+# 注意：本步必须在 feeds update 之后执行，否则 feeds 会重新拉回旧版。
+GOLANG_DIR="./feeds/packages/lang/golang"
+if [ -d "$GOLANG_DIR" ]; then
+    echo "--> Replacing golang with sbwml/packages_lang_golang 27.x..."
+    # 先 clone 到临时目录，再 mv 过去，避免 rm 后 clone 失败导致目录缺失
+    golang_tmp="$(mktemp -d)"
+    if git clone --depth 1 -b 27.x https://github.com/sbwml/packages_lang_golang "$golang_tmp/golang"; then
+        rm -rf "$GOLANG_DIR"
+        mkdir -p "$(dirname "$GOLANG_DIR")"
+        mv "$golang_tmp/golang" "$GOLANG_DIR"
+        echo "[OK] golang 27.x replaced"
+        rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+    else
+        echo "Error: failed to clone packages_lang_golang" >&2
+        rm -rf "$golang_tmp"
+        exit 1
+    fi
+    rm -rf "$golang_tmp"
+else
+    echo "[SKIP] $GOLANG_DIR 不存在（feeds 尚未 update）"
+fi
+
 # 2. 清理历史遗留 Momo 组件
 rm -rf ./package/luci-app-momo 2>/dev/null || true
 echo "[OK] Momo package removed, Honk & Tailscale ready"
@@ -56,6 +81,20 @@ if [ ! -d "./package/maofan-data" ] || [ ! -d "./package/luci-theme-maofan" ] ||
     chmod 0755 ./package/luci-theme-maofan/root/etc/uci-defaults/* 2>/dev/null || true
     rm -rf "$tmp_maofan"
     rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+fi
+
+# 3.2 集成 luci-app-netspeedtest（网络测速：iperf3 / librespeed / speedtest）
+if [ ! -d "./package/luci-app-netspeedtest" ]; then
+    echo "--> Cloning luci-app-netspeedtest..."
+    git clone --depth 1 --branch master --single-branch --no-checkout \
+        https://github.com/muink/luci-app-netspeedtest.git ./package/luci-app-netspeedtest
+    (
+        cd ./package/luci-app-netspeedtest
+        umask 022
+        git checkout
+    )
+else
+    echo "[OK] luci-app-netspeedtest is present"
 fi
 
 # 4. 集成 Kahen 精华：自动连接 autocore 温度检测至 LuCI 状态界面
