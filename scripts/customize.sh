@@ -61,26 +61,10 @@ if [ ! -d "./package/luci-theme-footstrap" ]; then
     rm -rf "$tmp_theme"
 fi
 
-# 3.1 集成 MaoFan（猫点饭）主题与仪表盘 (maofan-data + luci-theme-maofan + luci-app-maofan)
-if [ ! -d "./package/maofan-data" ] || [ ! -d "./package/luci-theme-maofan" ] || [ ! -d "./package/luci-app-maofan" ]; then
-    echo "--> Importing huladabang/luci-theme-maofan packages..."
-    tmp_maofan="$(mktemp -d)"
-    git clone --depth 1 https://github.com/huladabang/luci-theme-maofan.git "$tmp_maofan/maofan"
-    for pkg in maofan-data luci-theme-maofan luci-app-maofan; do
-        if [ ! -f "$tmp_maofan/maofan/packages/$pkg/Makefile" ]; then
-            echo "Error: missing packages/$pkg in luci-theme-maofan" >&2
-            rm -rf "$tmp_maofan"
-            exit 1
-        fi
-        rm -rf "./package/$pkg"
-        cp -a "$tmp_maofan/maofan/packages/$pkg" "./package/$pkg"
-    done
-    chmod 0755 ./package/maofan-data/root/etc/init.d/maofan-collector \
-        ./package/maofan-data/root/usr/libexec/maofan-run \
-        ./package/maofan-data/root/usr/libexec/rpcd/maofan 2>/dev/null || true
-    chmod 0755 ./package/luci-theme-maofan/root/etc/uci-defaults/* 2>/dev/null || true
-    rm -rf "$tmp_maofan"
-    rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+# 3.1 集成luci-theme-vantage
+if [ ! -d "./package/luci-theme-vantage" ]; then
+    echo "--> Importing luci-theme-vantage..."
+    git clone --depth 1 https://github.com/anothaDev/luci-theme-vantage.git ./package/luci-theme-vantage
 fi
 
 # 3.2 集成 luci-app-netspeedtest（网络测速：iperf3 / librespeed / speedtest）
@@ -146,5 +130,24 @@ fi
 if [ -L "./package/feeds/packages/squeezelite" ]; then
     rm -f "./package/feeds/packages/squeezelite"
 fi
+
+# 8. 修改默认主题
+WRT_THEME="vantage"
+find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-$WRT_THEME/g" {} +
+
+# 9. 修改immortalwrt.lan关联IP
+WRT_IP="192.168.10.70"
+find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" {} +
+
+# 10. other
+CFG_FILE="./package/base-files/files/bin/config_generate"
+#修改默认IP地址
+sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" $CFG_FILE
+
+# 修改ntp服务器
+sed -i "s/'time.apple.com'/'ntp.ntsc.ac.cn'/g" $CFG_FILE
+sed -i "s/'time1.google.com'/'ntp.aliyun.com'/g" $CFG_FILE
+sed -i "s/'time.cloudflare.com'/'ntp.tencent.com'/g" $CFG_FILE
+sed -i "s/'pool.ntp.org'/'ntp.jdcloud.com'/g" $CFG_FILE
 
 echo "=== [PonWrt-ZN504] Build preparation complete ==="
