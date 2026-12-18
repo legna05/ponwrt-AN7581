@@ -111,6 +111,35 @@ else
     echo "[OK] luci-app-netspeedtest is present"
 fi
 
+# 3.3 集成 Vantage v1.3.9 主题与仪表盘 (anothaDev/luci-theme-vantage)
+#     同一仓库提供 luci-theme-vantage / luci-app-vantage / luci-app-vantage-aps，
+#     固定 commit 可保证三者版本一致（feeds 内置版本较旧，且不含 aps 配对组件）。
+VANTAGE_COMMIT="4dca7bc5b0530abe214e2c14494243b6ca3ad2ad"
+VANTAGE_STAMP="./package/luci-app-vantage/.vantage-commit"
+if [ ! -d "./package/luci-theme-vantage" ] || [ ! -d "./package/luci-app-vantage" ] || [ ! -d "./package/luci-app-vantage-aps" ] || [ "$(cat "$VANTAGE_STAMP" 2>/dev/null || true)" != "$VANTAGE_COMMIT" ]; then
+    echo "--> Importing anothaDev/luci-theme-vantage@${VANTAGE_COMMIT} (v1.3.9) packages..."
+    tmp_vantage="$(mktemp -d)"
+    git clone --depth 1 https://github.com/anothaDev/luci-theme-vantage.git "$tmp_vantage/vantage"
+    if ! git -C "$tmp_vantage/vantage" cat-file -e "${VANTAGE_COMMIT}^{commit}" 2>/dev/null; then
+        git -C "$tmp_vantage/vantage" fetch --depth 1 origin "$VANTAGE_COMMIT"
+    fi
+    git -C "$tmp_vantage/vantage" checkout --detach "$VANTAGE_COMMIT"
+    for pkg in luci-theme-vantage luci-app-vantage luci-app-vantage-aps; do
+        if [ ! -f "$tmp_vantage/vantage/$pkg/Makefile" ]; then
+            echo "Error: missing $pkg in luci-theme-vantage" >&2
+            rm -rf "$tmp_vantage"
+            exit 1
+        fi
+        rm -rf "./package/$pkg"
+        cp -a "$tmp_vantage/vantage/$pkg" "./package/$pkg"
+    done
+    printf '%s\n' "$VANTAGE_COMMIT" > "$VANTAGE_STAMP"
+    rm -rf "$tmp_vantage"
+    rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
+else
+    echo "[OK] luci-theme-vantage / luci-app-vantage / luci-app-vantage-aps present"
+fi
+
 # 4. 集成 Kahen 精华：自动连接 autocore 温度检测至 LuCI 状态界面
 if [ -f "./scripts/integrate-temperature.py" ]; then
     echo "--> Running temperature integration..."
