@@ -45,6 +45,13 @@ tune_netdev() {
             # 恢复有线端口默认 multicast_router=1，避免配合 br-lan snooping 触发硬件组播异常老化
             [ -w "/sys/devices/virtual/net/br-lan/brif/$dev/multicast_router" ] && \
                 echo 1 > "/sys/devices/virtual/net/br-lan/brif/$dev/multicast_router" 2>/dev/null || true
+            if [ "$dev" = "pon0" ]; then
+                # 关闭 pon0 GRO，避免 nf_flow_table PPPoE IPv6 直发路径因超长聚合包触发重传/拖动转圈（不影响 PPE 硬件线速转发）
+                ethtool -K pon0 gro off 2>/dev/null || true
+            elif [ "$dev" = "eth0" ]; then
+                # 关闭 eth0 (GDM1/MT7530 STAG) 硬件 RX 校验卸载并转交内核软件校验，消除 GDM_TCP_CKSUM_MASK 误杀合法 LAN TCP 帧导致的 1s/3s 重传闭环
+                ethtool -K eth0 rx off 2>/dev/null || true
+            fi
             ;;
         phy*-ap*)
             tune_wlan_brport "$dev"
@@ -74,16 +81,34 @@ if [ "$1" = "netdev" ] && [ -n "$2" ]; then
 fi
 
 # 1. 硬中断分核：四核零冲突排布，避免 5GHz NPU RX 与 mt76-tx 抢占 CPU3
-#    CPU0: mt7915e(WED1) + 2.4G NPU RX + PON; CPU1: airoha_eth.0 + airoha_eth.4;
-#    CPU2: 5GHz NPU RX 独占;                  CPU3: mt76-tx 独占 (mt7916-cpu-affinity.sh)
+#    - 有 Wi-Fi 机型: CPU0: mt7915e(WED1) + 2.4G NPU RX + PON; CPU1: airoha_eth.0 + airoha_eth.4;
+#                    CPU2: 5GHz NPU RX 独占;                  CPU3: mt76-tx 独占 (mt7916-cpu-affinity.sh)
+#    - 无 Wi-Fi 机型: CPU0: PON; CPU1: airoha_eth.0(LAN); CPU2: airoha_eth.4(WAN)
 pin_irq() {
     local irq_num
     irq_num=$(awk -v name="$1" '$NF == name { gsub(":", "", $1); print $1; exit }' /proc/interrupts)
     [ -n "$irq_num" ] && [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && \
         echo "$2" > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
 }
+has_wlan_hw() {
+    local bname="" p
+    [ -r /tmp/sysinfo/board_name ] && read -r bname < /tmp/sysinfo/board_name 2>/dev/null || true
+    case "$bname" in
+        fiberhome,hg5585f-*|znxt,zn515xg-d|h3c,hm2004-du|fiberhome,an4475-g2)
+            return 0
+            ;;
+    esac
+    for p in /sys/class/ieee80211/phy*; do
+        [ -e "$p" ] && return 0
+    done
+    grep -qE 'mt7915|mt7996' /proc/interrupts 2>/dev/null
+}
 pin_irq "airoha_eth.0" 1
-pin_irq "airoha_eth.4" 1
+if has_wlan_hw; then
+    pin_irq "airoha_eth.4" 1
+else
+    pin_irq "airoha_eth.4" 2
+fi
 pin_irq "mt7915e" 0
 pin_irq "1fb64000.ethernet" 0
 pin_irq "airoha-xpon-phy" 0
@@ -115,25 +140,38 @@ done
 for p in $(pgrep airoha-pond 2>/dev/null); do
     echo -1000 > "/proc/$p/oom_score_adj" 2>/dev/null || true
 done
+for p in $(pgrep hostapd 2>/dev/null); do
+    echo -500 > "/proc/$p/oom_score_adj" 2>/dev/null || true
+done
 # 先确保 cgroup v2 memory 控制器已沿 services 层级逐级激活（避免 S95done 早于 S99honk 执行时写 memory.* 报错）
 if grep -qsw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
-    mkdir -p /sys/fs/cgroup/services/tailscale
-    for cg in /sys/fs/cgroup /sys/fs/cgroup/services /sys/fs/cgroup/services/tailscale; do
+    mkdir -p /sys/fs/cgroup/services
+    for cg in /sys/fs/cgroup /sys/fs/cgroup/services; do
         echo +memory > "$cg/cgroup.subtree_control" 2>/dev/null || true
     done
-fi
-# 对 tailscale 仅施加软内存高水位 (40MiB) 并取消激进硬杀限制，兼顾低占用与远程接入稳定性
-if [ -d /sys/fs/cgroup/services/tailscale ]; then
-    echo 41943040 > /sys/fs/cgroup/services/tailscale/memory.high 2>/dev/null || true
-    echo max > /sys/fs/cgroup/services/tailscale/memory.max 2>/dev/null || true
-    if [ -d /sys/fs/cgroup/services/tailscale/instance1 ]; then
-        echo 41943040 > /sys/fs/cgroup/services/tailscale/instance1/memory.high 2>/dev/null || true
-        echo max > /sys/fs/cgroup/services/tailscale/instance1/memory.max 2>/dev/null || true
+    if command -v tailscale >/dev/null 2>&1; then
+        mkdir -p /sys/fs/cgroup/services/tailscale
+        echo +memory > /sys/fs/cgroup/services/tailscale/cgroup.subtree_control 2>/dev/null || true
     fi
 fi
-if [ -d /sys/fs/cgroup/services/honk ]; then
-    echo 134217728 > /sys/fs/cgroup/services/honk/memory.high 2>/dev/null || true
-    echo 167772160 > /sys/fs/cgroup/services/honk/memory.max 2>/dev/null || true
+# 若用户按需安装了 tailscale，仅施加软内存高水位 (40MiB) 并取消激进硬杀限制，兼顾低占用与远程接入稳定性
+if command -v tailscale >/dev/null 2>&1; then
+    if [ -d /sys/fs/cgroup/services/tailscale ]; then
+        echo 41943040 > /sys/fs/cgroup/services/tailscale/memory.high 2>/dev/null || true
+        echo max > /sys/fs/cgroup/services/tailscale/memory.max 2>/dev/null || true
+        if [ -d /sys/fs/cgroup/services/tailscale/instance1 ]; then
+            echo 41943040 > /sys/fs/cgroup/services/tailscale/instance1/memory.high 2>/dev/null || true
+            echo max > /sys/fs/cgroup/services/tailscale/instance1/memory.max 2>/dev/null || true
+        fi
+    fi
+    tailscale set --accept-routes=false 2>/dev/null || true
 fi
-tailscale set --accept-routes=false 2>/dev/null || true
+if [ -d /sys/fs/cgroup/services/honk ]; then
+    echo max > /sys/fs/cgroup/services/honk/memory.high 2>/dev/null || true
+    echo 301989888 > /sys/fs/cgroup/services/honk/memory.max 2>/dev/null || true
+    if [ -d /sys/fs/cgroup/services/honk/honk ]; then
+        echo max > /sys/fs/cgroup/services/honk/honk/memory.high 2>/dev/null || true
+        echo 301989888 > /sys/fs/cgroup/services/honk/honk/memory.max 2>/dev/null || true
+    fi
+fi
 exit 0

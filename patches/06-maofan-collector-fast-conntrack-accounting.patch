@@ -1,0 +1,140 @@
+--- a/usr/share/maofan/collector.uc
++++ b/usr/share/maofan/collector.uc
+@@ -579,11 +579,14 @@
+ 	let has_any_bytes = false;
+ 	let step_deltas = {};
+ 	let ct_canon_cache = {};
+-	let ct_canon = (ip) => {
++	// Fast-path IP normalization for /proc/net/nf_conntrack (already emits canonical IPv4 or 39-char expanded lowercase IPv6)
++	let fast_canon_ct_ip = (ip) => {
+ 		if (!ip)
+ 			return '';
+ 		if (index(ip, ':') < 0)
+ 			return ip;
++		if (length(ip) == 39 && index(ip, '::') < 0 && ip == lc(ip))
++			return ip;
+ 		let v = ct_canon_cache[ip];
+ 		if (v == null) {
+ 			v = canon_ip(ip);
+@@ -593,61 +596,82 @@
+ 	};
+ 	let line;
+ 	while ((line = ct_file.read('line')) != null && length(line)) {
+-		let tline = trim(line);
+-		if (!length(tline))
++		let p_s1 = index(line, 'src=');
++		if (p_s1 < 0)
+ 			continue;
+-		let parts = split(tline, /\s+/);
+-		let plen = length(parts);
+-		if (plen < 12)
++		let e_s1 = index(line, ' ', p_s1 + 4);
++		if (e_s1 < 0)
+ 			continue;
+-		let proto = parts[2];
+-		let s1 = null, d1 = null, sp1 = '', dp1 = '', b1 = null;
+-		let s2 = null, d2 = null, b2 = null;
+-		for (let i = 4; i < plen; i++) {
+-			let tok = parts[i];
+-			let p4 = substr(tok, 0, 4);
+-			if (p4 == 'src=') {
+-				if (s1 == null) s1 = substr(tok, 4);
+-				else if (s2 == null) s2 = substr(tok, 4);
+-			} else if (p4 == 'dst=') {
+-				if (d1 == null) d1 = substr(tok, 4);
+-				else if (d2 == null) d2 = substr(tok, 4);
+-			} else {
+-				let p6 = substr(tok, 0, 6);
+-				if (p6 == 'sport=') {
+-					if (!length(sp1)) sp1 = substr(tok, 6);
+-				} else if (p6 == 'dport=') {
+-					if (!length(dp1)) dp1 = substr(tok, 6);
+-				} else if (p6 == 'bytes=') {
+-					if (b1 == null) b1 = +substr(tok, 6);
+-					else if (b2 == null) { b2 = +substr(tok, 6); break; }
+-				}
+-			}
+-		}
+-		if (b1 == null || b2 == null || !s1 || !d1)
++		let p_d1 = index(line, 'dst=', e_s1 + 1);
++		if (p_d1 < 0)
++			continue;
++		let e_d1 = index(line, ' ', p_d1 + 4);
++		if (e_d1 < 0)
++			continue;
++		let p_b1 = index(line, 'bytes=', e_d1 + 1);
++		if (p_b1 < 0)
++			continue;
++		let p_s2 = index(line, 'src=', p_b1 + 7);
++		if (p_s2 < 0)
++			continue;
++		let e_s2 = index(line, ' ', p_s2 + 4);
++		if (e_s2 < 0)
++			continue;
++		let p_b2 = index(line, 'bytes=', e_s2 + 1);
++		if (p_b2 < 0)
+ 			continue;
++
+ 		has_any_bytes = true;
+ 
+-		let s1k = ct_canon(s1);
+-		let d1k = ct_canon(d1);
+-		let s2k = s2 ? ct_canon(s2) : null;
++		let s1k = fast_canon_ct_ip(substr(line, p_s1 + 4, e_s1 - p_s1 - 4));
++		let d1k = fast_canon_ct_ip(substr(line, p_d1 + 4, e_d1 - p_d1 - 4));
++		let s2k = fast_canon_ct_ip(substr(line, p_s2 + 4, e_s2 - p_s2 - 4));
+ 		let m1 = lan_ip_to_mac[s1k];
+ 		let m2 = lan_ip_to_mac[d1k];
+-		let m2r = s2k ? lan_ip_to_mac[s2k] : null;
++		let m2r = lan_ip_to_mac[s2k];
+ 
+-		let mac = null, rx = 0, tx = 0;
++		let mac = null, dir_out = false;
+ 		if (m1 && !m2 && !lan_self_ips[d1k]) {
+ 			mac = m1;
+-			tx = b1;
+-			rx = b2;
++			dir_out = true;
+ 		} else if (!m1 && !lan_self_ips[s1k] && (m2 || m2r)) {
+ 			mac = m2 ?? m2r;
+-			rx = b1;
+-			tx = b2;
+ 		} else {
+ 			continue;
++		}
++
++		let e_b1 = index(line, ' ', p_b1 + 6);
++		if (e_b1 < 0)
++			continue;
++		let b1 = +substr(line, p_b1 + 6, e_b1 - p_b1 - 6);
++		let e_b2 = index(line, ' ', p_b2 + 6);
++		let b2 = +(e_b2 > 0 ? substr(line, p_b2 + 6, e_b2 - p_b2 - 6) : trim(substr(line, p_b2 + 6)));
++		let rx = dir_out ? b2 : b1;
++		let tx = dir_out ? b1 : b2;
++
++		let sp1 = '', dp1 = '';
++		let p_sp1 = index(line, 'sport=', e_d1 + 1);
++		if (p_sp1 >= 0 && p_sp1 < p_b1) {
++			let e_sp1 = index(line, ' ', p_sp1 + 6);
++			if (e_sp1 > 0)
++				sp1 = substr(line, p_sp1 + 6, e_sp1 - p_sp1 - 6);
++		}
++		let p_dp1 = index(line, 'dport=', e_d1 + 1);
++		if (p_dp1 >= 0 && p_dp1 < p_b1) {
++			let e_dp1 = index(line, ' ', p_dp1 + 6);
++			if (e_dp1 > 0)
++				dp1 = substr(line, p_dp1 + 6, e_dp1 - p_dp1 - 6);
+ 		}
+ 
++		let i = index(line, ' ', 0);
++		while (i >= 0 && substr(line, i, 1) == ' ') i++;
++		i = index(line, ' ', i);
++		while (i >= 0 && substr(line, i, 1) == ' ') i++;
++		let e_proto = index(line, ' ', i);
++		if (e_proto < 0)
++			continue;
++		let proto = substr(line, i, e_proto - i);
++
+ 		let fkey = proto + '|' + s1k + '|' + sp1 + '|' + d1k + '|' + dp1;
+ 		let prior = ct_flow_baselines[fkey];
+ 		let drx = 0, dtx = 0;

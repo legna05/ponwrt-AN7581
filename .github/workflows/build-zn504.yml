@@ -224,11 +224,15 @@ jobs:
           visible = []
           for c in commits:
               msg = (c.get("commit") or {}).get("message") or ""
-              title = msg.splitlines()[0].strip() if msg else ""
+              lines_msg = msg.splitlines()
+              title = lines_msg[0].strip() if lines_msg else ""
+              body = "\n".join(lines_msg[1:]).strip() if len(lines_msg) > 1 else ""
               sha = (c.get("sha") or "")[:7]
               if not title or "[skip ci]" in title:
                   continue
               visible.append(f"- `{sha}` {title}")
+              if body:
+                  visible.extend(["", body, ""])
 
           if visible:
               lines.extend(visible)

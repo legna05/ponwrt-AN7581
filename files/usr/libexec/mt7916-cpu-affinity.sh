@@ -9,7 +9,9 @@ case "$(board_name)" in
 fiberhome,hg5585f-ct|\
 fiberhome,hg5585f-ct-usb-sfp|\
 fiberhome,hg5585f-cu|\
-fiberhome,hg5585f-cu-usb-sfp)
+fiberhome,hg5585f-cu-usb-sfp|\
+znxt,zn515xg-d|\
+h3c,hm2004-du)
 	;;
 *)
 	exit 0

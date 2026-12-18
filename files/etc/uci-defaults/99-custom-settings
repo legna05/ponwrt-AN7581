@@ -58,21 +58,6 @@ if [ -f /etc/init.d/maofan-collector ]; then
 fi
 chmod -x /usr/libexec/rpcd/luci.airoha_npu.bak 2>/dev/null || true
 
-# 1.2b 收敛无线默认稳定性与兼容性参数（关闭 11k/11v 强漫游、关闭 disassoc_low_ack/PMF/auth_cache 防误踢与异构 AP 冲突，仅禁用多播转单播并降噪日志）
-for iface in default_radio0 default_radio1; do
-    if uci -q get "wireless.$iface" >/dev/null 2>&1; then
-        uci -q set "wireless.$iface.ieee80211k=0"
-        uci -q set "wireless.$iface.bss_transition=0"
-        uci -q set "wireless.$iface.ieee80211v=0"
-        uci -q set "wireless.$iface.disassoc_low_ack=0"
-        uci -q set "wireless.$iface.auth_cache=0"
-        uci -q set "wireless.$iface.ieee80211w=0"
-        uci -q set "wireless.$iface.multicast_to_unicast=0"
-        uci -q set "wireless.$iface.log_level=3"
-    fi
-done
-uci -q commit wireless 2>/dev/null || true
-
 # 1.3 预置单线复用异 VLAN IPTV 桥接与端口隔离 (pon0.45 IGMP 上行 + pon0.50 组播下行)
 if [ -z "$(uci -q get network.iptv)" ]; then
     uci -q batch <<'UCIEOF'
@@ -143,7 +128,7 @@ set rtp2httpd.main.noudpxy='0'
 set rtp2httpd.main.workers='1'
 set rtp2httpd.main.maxclients='20'
 set rtp2httpd.main.buffer_pool_max_size='16384'
-set rtp2httpd.main.udp_rcvbuf_size='524288'
+set rtp2httpd.main.udp_rcvbuf_size='4194304'
 set rtp2httpd.main.external_m3u='file:///www/iptv.m3u'
 commit rtp2httpd
 UCIEOF
@@ -165,13 +150,19 @@ if [ -f /etc/config/tailscale ]; then
     uci -q commit tailscale
 fi
 
+# 3.1 默认停用空转的 ttyd 开机自启（保留软件包与 LuCI 入口，按需启用即可，节省 ~4MiB 常驻内存）
+if [ -x /etc/init.d/ttyd ]; then
+    /etc/init.d/ttyd disable 2>/dev/null || true
+    /etc/init.d/ttyd stop 2>/dev/null || true
+fi
+
 # 4. 代理与网络配置目录预置、赋予统一调优与门控脚本权限并清理旧冲突脚本残留
 mkdir -p /etc/honk
 rm -f /etc/hotplug.d/iface/90-ipv6-fix /etc/hotplug.d/net/99-wifi-affinity /usr/sbin/pin-wifi-cpus.sh /etc/hotplug.d/net/98-pppoe-rps /etc/hotplug.d/net/99-multicast /etc/sysctl.d/98-bt-conntrack.conf /etc/sysctl.d/99-bt-ppe-tuning.conf /etc/sysctl.d/99-custom-net-optimization.conf /etc/sysctl.d/99-memory-optimized.conf /etc/sysctl.d/30-network-buffers.conf /etc/sysctl.d/20-airoha-memory.conf /etc/init.d/mt7916_affinity /etc/rc.d/S99mt7916_affinity 2>/dev/null || true
 if [ -f /etc/crontabs/root ] && grep -q "npu-p7-watchdog.sh" /etc/crontabs/root 2>/dev/null; then
     sed -i '/npu-p7-watchdog\.sh/d' /etc/crontabs/root 2>/dev/null || true
 fi
-chmod +x /usr/libexec/mt7916-cpu-affinity.sh /etc/hotplug.d/net/99-mt7916-cpu-affinity /etc/hotplug.d/net/50-fw4-bridge-reload /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
+chmod +x /usr/libexec/mt7916-cpu-affinity.sh /etc/hotplug.d/net/99-mt7916-cpu-affinity /etc/hotplug.d/net/50-fw4-bridge-reload /etc/hotplug.d/net/55-fw4-pppoe-reload /etc/hotplug.d/iface/55-fw4-offload-check /usr/libexec/fw4-offload-check.sh /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/95-iptv-m3u-ip 2>/dev/null || true
 
 LAN_IP=$(uci -q get network.lan.ipaddr | cut -d/ -f1)
@@ -220,8 +211,9 @@ fi
 /etc/init.d/samba4 disable 2>/dev/null || true
 /etc/init.d/wsdd2 disable 2>/dev/null || true
 
-# 11. SSDP/WSD 组播免连接跟踪 (NOTRACK) 与 4MB TCP 套接字缓冲区
-uci -q batch <<'UCIEOF'
+# 11. SSDP/WSD 组播免连接跟踪 (NOTRACK)，按幂等判断写入避免覆盖用户手动修改
+if [ -z "$(uci -q get firewall.upnp_ssdp_notrack)" ]; then
+    uci -q batch <<'UCIEOF'
 set firewall.upnp_ssdp_notrack=rule
 set firewall.upnp_ssdp_notrack.name='UPnP SSDP multicast discovery'
 set firewall.upnp_ssdp_notrack.src='lan'
@@ -230,7 +222,11 @@ set firewall.upnp_ssdp_notrack.proto='udp'
 set firewall.upnp_ssdp_notrack.dest_ip='239.255.255.250'
 set firewall.upnp_ssdp_notrack.dest_port='1900'
 set firewall.upnp_ssdp_notrack.target='NOTRACK'
-
+commit firewall
+UCIEOF
+fi
+if [ -z "$(uci -q get firewall.wsd_ipv4_notrack)" ]; then
+    uci -q batch <<'UCIEOF'
 set firewall.wsd_ipv4_notrack=rule
 set firewall.wsd_ipv4_notrack.name='WSD IPv4 multicast discovery'
 set firewall.wsd_ipv4_notrack.src='lan'
@@ -239,7 +235,11 @@ set firewall.wsd_ipv4_notrack.proto='udp'
 set firewall.wsd_ipv4_notrack.dest_ip='239.255.255.250'
 set firewall.wsd_ipv4_notrack.dest_port='3702'
 set firewall.wsd_ipv4_notrack.target='NOTRACK'
-
+commit firewall
+UCIEOF
+fi
+if [ -z "$(uci -q get firewall.wsd_ipv6_notrack)" ]; then
+    uci -q batch <<'UCIEOF'
 set firewall.wsd_ipv6_notrack=rule
 set firewall.wsd_ipv6_notrack.name='WSD IPv6 multicast discovery'
 set firewall.wsd_ipv6_notrack.src='lan'
@@ -250,6 +250,7 @@ set firewall.wsd_ipv6_notrack.dest_port='3702'
 set firewall.wsd_ipv6_notrack.target='NOTRACK'
 commit firewall
 UCIEOF
+fi
 
 # 12. 预置中国标准时间 (Asia/Shanghai)、512KB 日志缓冲与启用本地 NTP Server (配合 ntp_redirect 消除黑洞)
 uci -q batch <<'UCIEOF'
@@ -286,6 +287,18 @@ if uci -q get dropbear.main.DirectInterface >/dev/null 2>&1; then
     uci -q delete dropbear.main.DirectInterface
     uci -q delete dropbear.main._direct
     uci -q commit dropbear
+fi
+
+# 16. 清理旧版配置遗留的过短 max_inactivity='60'，回落至 hostapd 官方内置默认 ap_max_inactivity=300 秒（不覆盖用户其他自定义值）
+if [ -f /etc/config/wireless ]; then
+    WIRELESS_CHANGED=0
+    for sec in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do
+        if [ "$(uci -q get "wireless.${sec}.max_inactivity")" = "60" ]; then
+            uci -q delete "wireless.${sec}.max_inactivity"
+            WIRELESS_CHANGED=1
+        fi
+    done
+    [ "$WIRELESS_CHANGED" = "1" ] && uci -q commit wireless
 fi
 
 exit 0

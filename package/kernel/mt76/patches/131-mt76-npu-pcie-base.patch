@@ -39,17 +39,18 @@ NPU offload is unavailable.
  	mutex_lock(&mt7915_npu_lock);
 --- a/mt7915/dma.c
 +++ b/mt7915/dma.c
-@@ -455,8 +455,13 @@
+@@ -455,8 +455,14 @@
  	mt7915_dma_disable(dev, true);
  
  	ret = mt7915_npu_init(dev);
 -	if (ret)
-+	if (ret == -EOPNOTSUPP) {
-+		/* NPU RX offload is optional: keep WED/probe working. */
-+		dev_info(mdev->dev,
-+			 "NPU WLAN offload not supported, continuing without it\n");
-+	} else if (ret) {
++	if (ret == -EPROBE_DEFER) {
  		return ret;
++	} else if (ret) {
++		/* NPU RX offload is optional: keep WED/probe working. */
++		dev_warn(mdev->dev,
++			 "NPU WLAN offload unavailable (%d), continuing without it\n",
++			 ret);
 +	}
  
  	if (mtk_wed_device_active(&mdev->mmio.wed)) {
