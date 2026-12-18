@@ -140,6 +140,15 @@ else
     echo "[OK] luci-theme-vantage / luci-app-vantage / luci-app-vantage-aps present"
 fi
 
+# 3.4 默认主题改为 Vantage（bootstrap 三个变体已在 config 里关闭）
+#     把 luci 集合里的默认依赖 luci-theme-bootstrap 换成 luci-theme-vantage
+if [ -d "./feeds/luci/collections" ]; then
+    echo "--> Switching default LuCI theme to luci-theme-vantage..."
+    find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-vantage/g" {} +
+else
+    echo "[WARN] ./feeds/luci/collections 不存在，跳过默认主题切换"
+fi
+
 # 4. 集成 Kahen 精华：自动连接 autocore 温度检测至 LuCI 状态界面
 if [ -f "./scripts/integrate-temperature.py" ]; then
     echo "--> Running temperature integration..."
@@ -247,6 +256,32 @@ fi
 # 7. 规避 Airoha 架构下非必要 feed 循环依赖 (如无用的 squeezelite 音频)
 if [ -L "./package/feeds/packages/squeezelite" ]; then
     rm -f "./package/feeds/packages/squeezelite"
+fi
+
+# 8. 默认 IP 与 NTP 定制（固件默认 LAN 地址改为 192.168.10.70）
+WRT_IP="192.168.10.70"
+
+# 8.1 LuCI 刷机页显示/校验的默认 IP（flash.js 里的 immortalwrt.lan 关联地址）
+if [ -d "./feeds/luci/modules/luci-mod-system" ]; then
+    echo "--> Setting default LAN IP to ${WRT_IP} (luci-mod-system flash.js)..."
+    find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" {} +
+else
+    echo "[WARN] ./feeds/luci/modules/luci-mod-system 不存在，跳过 flash.js 定制"
+fi
+
+# 8.2 固件默认网络配置与 NTP 服务器
+CFG_FILE="./package/base-files/files/bin/config_generate"
+if [ -f "$CFG_FILE" ]; then
+    echo "--> Setting default LAN IP to ${WRT_IP} (config_generate)..."
+    sed -i "s/192\.168\.[0-9]*\.[0-9]*/$WRT_IP/g" "$CFG_FILE"
+
+    echo "--> Switching NTP servers to domestic ones..."
+    sed -i "s/'time.apple.com'/'ntp.ntsc.ac.cn'/g" "$CFG_FILE"
+    sed -i "s/'time1.google.com'/'ntp.aliyun.com'/g" "$CFG_FILE"
+    sed -i "s/'time.cloudflare.com'/'ntp.tencent.com'/g" "$CFG_FILE"
+    sed -i "s/'pool.ntp.org'/'ntp.jdcloud.com'/g" "$CFG_FILE"
+else
+    echo "[WARN] $CFG_FILE 不存在，跳过默认 IP/NTP 定制"
 fi
 
 echo "=== [PonWrt-ZN504] Build preparation complete ==="
