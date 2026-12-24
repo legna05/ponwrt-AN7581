@@ -1,38 +1,18 @@
-From: PonWrt Maintainers <noreply@ponwrt.local>
-Subject: [PATCH] wifi: mt76: mt7915: backport SER, PS_SYNC v2, and L2 full-reset serialization fixes
+From 71e25060443da50e72be9d23ec1f5ca7bb913de2 Mon Sep 17 00:00:00 2001
+From: PonWrt <ponwrt@local>
+Date: Mon, 21 Dec 2026 10:21:45 +0000
+Subject: [PATCH] wifi: mt76: mt7915: backport SER, PS_SYNC v2, and L2
+ full-reset serialization fixes
 
-Backport six upstream openwrt/mt76 stability fixes and serialize dual-band
-mac80211 restart ordering after L2 full chip reset, without touching the
-WED TX or 98K NPU RX data path:
 
-1. mt7915_global_wcid_init(): extract helper so mt7915_mac_full_reset()
-   re-binds dev->mt76.wcid[0] via rcu_assign_pointer() instead of leaving
-   wcid[0] cleared after mt76_reset_device().
-2. mt7915_mac_full_reset() & mt7915_mac_sta_remove(): safely unlink
-   sta_rc_list and TWT flow list nodes and reset twt.{table_mask,n_agrt}
-   instead of reinitializing non-empty list heads.
-3. Support 8-byte Connac2 PS_SYNC v2 events (mt7915_mcu_ps_notify_v2)
-   with skb length bounds checks and TWT path filtering, and reset stale
-   MT_WCID_FLAG_PS flags across L1 SER (mt7915_mac_reset_sta_ps) and
-   station add.
-4. Guard mt7915_sta_set_4addr() / mt7915_sta_set_decap_offload() and
-   mt7915_mac_sta_rc_work() with dev->mt76.mutex, and skip RC work while
-   STA is in PS.
-5. Clamp bf->ncol <= bf->nrow for BW160 VHT beamformee STAs and use
-   MT_WF_PHY_RX_CTRL1_MT7916(band) in mt7915_mac_cca_stats_reset().
-6. Guard Band 1 init in mt7915_run() with !MT76_STATE_RUNNING and
-   serialize phy0 -> phy1 ieee80211_restart_hw() via recovery.reconfig_done
-   completion (with 2s timeout) so Band 1 reconfig never races Band 0.
-
----
+diff --git a/mt7915/init.c b/mt7915/init.c
+index 4f4e6ad..6d76619 100644
 --- a/mt7915/init.c
 +++ b/mt7915/init.c
-@@ -896,12 +896,28 @@
- 	}
- 
+@@ -898,10 +898,26 @@ static bool mt7915_band_config(struct mt7915_dev *dev)
  	return ret;
-+}
-+
+ }
+ 
 +int mt7915_global_wcid_init(struct mt7915_dev *dev)
 +{
 +	/* Beacon and mgmt frames should occupy wcid 0 */
@@ -47,8 +27,8 @@ WED TX or 98K NPU RX data path:
 +	rcu_assign_pointer(dev->mt76.wcid[idx], &dev->mt76.global_wcid);
 +
 +	return 0;
- }
- 
++}
++
  static int
  mt7915_init_hardware(struct mt7915_dev *dev, struct mt7915_phy *phy2)
  {
@@ -57,7 +37,7 @@ WED TX or 98K NPU RX data path:
  
  	mt76_wr(dev, MT_INT_MASK_CSR, 0);
  	mt76_wr(dev, MT_INT_SOURCE_CSR, ~0);
-@@ -932,17 +948,7 @@
+@@ -932,17 +948,7 @@ mt7915_init_hardware(struct mt7915_dev *dev, struct mt7915_phy *phy2)
  			return ret;
  	}
  
@@ -76,7 +56,7 @@ WED TX or 98K NPU RX data path:
  }
  
  void mt7915_set_stream_vht_txbf_caps(struct mt7915_phy *phy)
-@@ -1315,6 +1321,7 @@
+@@ -1315,6 +1321,7 @@ int mt7915_register_device(struct mt7915_dev *dev)
  	INIT_LIST_HEAD(&dev->twt_list);
  
  	init_waitqueue_head(&dev->reset_wait);
@@ -84,9 +64,11 @@ WED TX or 98K NPU RX data path:
  	INIT_WORK(&dev->reset_work, mt7915_mac_reset_work);
  	INIT_WORK(&dev->dump_work, mt7915_mac_dump_work);
  	mutex_init(&dev->dump_mutex);
+diff --git a/mt7915/mac.c b/mt7915/mac.c
+index 3236829..7bf5fd7 100644
 --- a/mt7915/mac.c
 +++ b/mt7915/mac.c
-@@ -1111,8 +1111,11 @@
+@@ -1111,8 +1111,11 @@ void mt7915_queue_rx_skb(struct mt76_dev *mdev, enum mt76_rxq_id q,
  void mt7915_mac_cca_stats_reset(struct mt7915_phy *phy)
  {
  	struct mt7915_dev *dev = phy->dev;
@@ -99,7 +81,7 @@ WED TX or 98K NPU RX data path:
  	mt76_clear(dev, reg, MT_WF_PHY_RX_CTRL1_STSCNT_EN);
  	mt76_set(dev, reg, BIT(11) | BIT(9));
  }
-@@ -1443,6 +1446,7 @@
+@@ -1443,6 +1446,7 @@ out:
  static void
  mt7915_mac_full_reset(struct mt7915_dev *dev)
  {
@@ -107,7 +89,7 @@ WED TX or 98K NPU RX data path:
  	struct mt76_phy *ext_phy;
  	struct mt7915_phy *phy2;
  	int i;
-@@ -1479,11 +1483,22 @@
+@@ -1479,11 +1483,22 @@ mt7915_mac_full_reset(struct mt7915_dev *dev)
  
  	mt76_reset_device(&dev->mt76);
  
@@ -134,7 +116,7 @@ WED TX or 98K NPU RX data path:
  	dev->recovery.hw_full_reset = false;
  
  	mutex_unlock(&dev->mt76.mutex);
-@@ -1492,11 +1507,36 @@
+@@ -1492,11 +1507,36 @@ mt7915_mac_full_reset(struct mt7915_dev *dev)
  	if (ext_phy)
  		ieee80211_wake_queues(ext_phy->hw);
  
@@ -172,16 +154,16 @@ WED TX or 98K NPU RX data path:
  /* system error recovery */
  void mt7915_mac_reset_work(struct work_struct *work)
  {
-@@ -1579,6 +1619,8 @@
- 
+@@ -1581,6 +1621,8 @@ void mt7915_mac_reset_work(struct work_struct *work)
  	mt76_wr(dev, MT_MCU_INT_EVENT, MT_MCU_INT_EVENT_RESET_DONE);
  	mt7915_wait_reset_state(dev, MT_MCU_CMD_NORMAL_STATE);
-+
-+	mt7915_mac_reset_sta_ps(dev);
  
++	mt7915_mac_reset_sta_ps(dev);
++
  	/* enable DMA Tx/Rx and interrupt */
  	mt7915_dma_start(dev, false, false);
-@@ -2006,12 +2048,18 @@
+ 
+@@ -2007,12 +2049,18 @@ void mt7915_mac_sta_rc_work(struct work_struct *work)
  	u32 changed;
  	LIST_HEAD(list);
  
@@ -200,14 +182,14 @@ WED TX or 98K NPU RX data path:
  		changed = msta->changed;
  		msta->changed = 0;
  		spin_unlock_bh(&dev->mt76.sta_poll_lock);
-@@ -2031,8 +2079,31 @@
+@@ -2032,6 +2080,29 @@ void mt7915_mac_sta_rc_work(struct work_struct *work)
  	}
  
  	spin_unlock_bh(&dev->mt76.sta_poll_lock);
 +
 +	mutex_unlock(&dev->mt76.mutex);
- }
- 
++}
++
 +void mt7915_mac_sta_ps_transition(struct mt7915_dev *dev,
 +				  struct mt76_wcid *wcid, bool ps)
 +{
@@ -227,14 +209,14 @@ WED TX or 98K NPU RX data path:
 +	if (held)
 +		ieee80211_queue_work(mt76_phy_hw(&dev->mt76, wcid->phy_idx),
 +				     &dev->rc_work);
-+}
-+
+ }
+ 
  void mt7915_mac_work(struct work_struct *work)
- {
- 	struct mt7915_phy *phy;
+diff --git a/mt7915/main.c b/mt7915/main.c
+index dec81d0..1c94433 100644
 --- a/mt7915/main.c
 +++ b/mt7915/main.c
-@@ -43,7 +43,8 @@
+@@ -43,7 +43,8 @@ int mt7915_run(struct ieee80211_hw *hw)
  		mt7915_mac_enable_nf(dev, dev->phy.mt76->band_idx);
  	}
  
@@ -244,7 +226,7 @@ WED TX or 98K NPU RX data path:
  		ret = mt76_connac_mcu_set_pm(&dev->mt76,
  					     phy->mt76->band_idx, 0);
  		if (ret)
-@@ -815,6 +816,7 @@
+@@ -824,6 +825,7 @@ int mt7915_mac_sta_add(struct mt76_dev *mdev, struct ieee80211_vif *vif,
  	msta->wcid.idx = idx;
  	msta->wcid.phy_idx = ext_phy;
  	msta->jiffies = jiffies;
@@ -252,20 +234,19 @@ WED TX or 98K NPU RX data path:
  
  	if (sta->tdls)
  		set_bit(MT_WCID_FLAG_TDLS_PEER, &msta->wcid.flags);
-@@ -938,7 +940,7 @@
+@@ -947,7 +949,7 @@ void mt7915_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
  {
  	struct mt7915_dev *dev = container_of(mdev, struct mt7915_dev, mt76);
  	struct mt7915_sta *msta = (struct mt7915_sta *)sta->drv_priv;
 -	int err;
 +	int err, i;
  
+ 	mt7915_intra_sta(dev, sta, false);
  	err = mt7915_npu_sta_clear(dev, msta->vif->phy->mt76->band_idx,
- 				   msta->wcid.idx);
-@@ -947,6 +949,15 @@
- 
+@@ -958,6 +960,15 @@ void mt7915_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
  	mt7915_mac_wtbl_update(dev, msta->wcid.idx,
  			       MT_WTBL_UPDATE_ADM_COUNT_CLEAR);
-+
+ 
 +	/* the firmware can still hold an agreement whose delete failed, so
 +	 * its table entry stays counted
 +	 */
@@ -274,19 +255,20 @@ WED TX or 98K NPU RX data path:
 +			list_del_init(&msta->twt.flow[i].list);
 +	}
 +	msta->twt.flowid_mask = 0;
- 
++
  	spin_lock_bh(&mdev->sta_poll_lock);
  	if (!list_empty(&msta->wcid.poll_list))
-@@ -1398,6 +1409,8 @@
- {
+ 		list_del_init(&msta->wcid.poll_list);
+@@ -1413,6 +1424,8 @@ static void mt7915_sta_set_4addr(struct ieee80211_hw *hw,
  	struct mt7915_dev *dev = mt7915_hw_dev(hw);
  	struct mt7915_sta *msta = (struct mt7915_sta *)sta->drv_priv;
-+
-+	mutex_lock(&dev->mt76.mutex);
  
++	mutex_lock(&dev->mt76.mutex);
++
  	if (enabled)
  		set_bit(MT_WCID_FLAG_4ADDR, &msta->wcid.flags);
-@@ -1407,10 +1420,10 @@
+ 	else
+@@ -1422,10 +1435,10 @@ static void mt7915_sta_set_4addr(struct ieee80211_hw *hw,
  	if (mtk_wed_device_active(&dev->mt76.mmio.wed) && enabled)
  		mt7915_sta_wed_set_4addr(dev, vif, sta);
  
@@ -300,7 +282,7 @@ WED TX or 98K NPU RX data path:
  }
  
  static void mt7915_sta_set_decap_offload(struct ieee80211_hw *hw,
-@@ -1421,15 +1434,17 @@
+@@ -1436,15 +1449,17 @@ static void mt7915_sta_set_decap_offload(struct ieee80211_hw *hw,
  	struct mt7915_dev *dev = mt7915_hw_dev(hw);
  	struct mt7915_sta *msta = (struct mt7915_sta *)sta->drv_priv;
  
@@ -321,7 +303,7 @@ WED TX or 98K NPU RX data path:
  }
  
  static void mt7915_sta_set_airtime_weight(struct ieee80211_hw *hw,
-@@ -1894,11 +1909,15 @@
+@@ -1909,11 +1924,15 @@ static void
  mt7915_reconfig_complete(struct ieee80211_hw *hw,
  			 enum ieee80211_reconfig_type reconfig_type)
  {
@@ -337,9 +319,11 @@ WED TX or 98K NPU RX data path:
  }
  
  static int mt7915_sta_state(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+diff --git a/mt7915/mcu.c b/mt7915/mcu.c
+index a7589e3..7f0c640 100644
 --- a/mt7915/mcu.c
 +++ b/mt7915/mcu.c
-@@ -410,16 +410,43 @@
+@@ -410,16 +410,43 @@ mt7915_mcu_rx_bcc_notify(struct mt7915_dev *dev, struct sk_buff *skb)
  static void
  mt7915_mcu_rx_ps_sync(struct mt7915_dev *dev, struct sk_buff *skb)
  {
@@ -349,8 +333,7 @@ WED TX or 98K NPU RX data path:
 -	u16 wcid_idx;
 +	u16 wcid_idx, path;
 +	bool v2, ps;
- 
--	wcid_idx = p->wtbl_lower | (p->wtbl_higher << 8);
++
 +	if (skb->len < sizeof(*p))
 +		return;
 +
@@ -370,7 +353,8 @@ WED TX or 98K NPU RX data path:
 +		ps = p->ps_bit;
 +		path = p->path;
 +	}
-+
+ 
+-	wcid_idx = p->wtbl_lower | (p->wtbl_higher << 8);
  	wcid = mt76_wcid_ptr(dev, wcid_idx);
  	if (!wcid || !wcid_to_sta(wcid))
  		return;
@@ -386,7 +370,7 @@ WED TX or 98K NPU RX data path:
  }
  
  static void
-@@ -1189,8 +1216,10 @@
+@@ -1189,8 +1216,10 @@ mt7915_mcu_sta_bfer_vht(struct ieee80211_sta *sta, struct mt7915_phy *phy,
  		bf->ncol = min_t(u8, nss_mcs, bf->nrow);
  		bf->ibf_ncol = bf->ncol;
  
@@ -398,9 +382,11 @@ WED TX or 98K NPU RX data path:
  	} else {
  		bf->nrow = tx_ant;
  		bf->ncol = min_t(u8, nss_mcs, bf->nrow);
+diff --git a/mt7915/mcu.h b/mt7915/mcu.h
+index cd2afd8..9c54efe 100644
 --- a/mt7915/mcu.h
 +++ b/mt7915/mcu.h
-@@ -60,9 +60,24 @@
+@@ -60,9 +60,24 @@ struct mt7915_mcu_ps_notify {
  	u8 wtbl_lower;
  	u8 ps_bit;
  	u8 wtbl_higher;
@@ -425,6 +411,8 @@ WED TX or 98K NPU RX data path:
  struct mt7915_mcu_rdd_report {
  	struct mt76_connac2_mcu_rxd_hdr rxd;
  
+diff --git a/mt7915/mt7915.h b/mt7915/mt7915.h
+index 4800513..5aa6589 100644
 --- a/mt7915/mt7915.h
 +++ b/mt7915/mt7915.h
 @@ -4,6 +4,7 @@
@@ -434,8 +422,8 @@ WED TX or 98K NPU RX data path:
 +#include <linux/completion.h>
  #include <linux/interrupt.h>
  #include <linux/ktime.h>
- #include "../mt76_connac.h"
-@@ -295,6 +296,7 @@
+ #include <linux/of.h>
+@@ -300,6 +301,7 @@ struct mt7915_dev {
  		bool hw_full_reset:1;
  		bool hw_init_done:1;
  		bool restart:1;
@@ -443,7 +431,7 @@ WED TX or 98K NPU RX data path:
  	} recovery;
  
  	/* protects coredump data */
-@@ -486,6 +488,7 @@
+@@ -491,6 +493,7 @@ int mt7915_dma_start(struct mt7915_dev *dev, bool reset, bool wed_reset);
  int mt7915_txbf_init(struct mt7915_dev *dev);
  void mt7915_init_txpower(struct mt7915_phy *phy);
  void mt7915_reset(struct mt7915_dev *dev);
@@ -451,7 +439,7 @@ WED TX or 98K NPU RX data path:
  int mt7915_run(struct ieee80211_hw *hw);
  int mt7915_mcu_init(struct mt7915_dev *dev);
  int mt7915_mcu_init_firmware(struct mt7915_dev *dev);
-@@ -724,6 +727,8 @@
+@@ -780,6 +783,8 @@ void mt7915_mac_work(struct work_struct *work);
  void mt7915_mac_reset_work(struct work_struct *work);
  void mt7915_mac_dump_work(struct work_struct *work);
  void mt7915_mac_sta_rc_work(struct work_struct *work);
@@ -460,3 +448,6 @@ WED TX or 98K NPU RX data path:
  void mt7915_mac_update_stats(struct mt7915_phy *phy);
  void mt7915_mac_twt_teardown_flow(struct mt7915_dev *dev,
  				  struct mt7915_sta *msta,
+-- 
+2.39.5
+

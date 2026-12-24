@@ -1,15 +1,12 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: PonWrt Maintainer <noreply@ponwrt.local>
-Date: Thu, 3 Dec 2026 18:50:00 +0800
-Subject: [PATCH] firewall4: include Wi-Fi APs in bridge flowtable and bypass mDNS/link-local control traffic
+From 09a459e13d07b75954631570474361bb8936fb9a Mon Sep 17 00:00:00 2001
+From: PonWrt <ponwrt@local>
+Date: Mon, 21 Dec 2026 10:14:17 +0000
+Subject: [PATCH] firewall4: include Wi-Fi APs in bridge flowtable and bypass
+ mDNS/link-local control traffic
 
-1. Exclude br-iptv bridge ports, L3 TUN devices, and pon* interfaces from
-   bridge flowtable fb while allowing Wi-Fi AP interfaces (phy*-ap*) back into
-   flowtable fb so Wi-Fi <-> LAN traffic enjoys PPE/WED/NPU hardware offload.
-2. Keep bypassing broadcast, multicast, IPv6 link-local (fe80::/10), and LAN
-   discovery/timing ports (319, 320, 1900, 3702, 5353) before flow offload @fb.
 
----
+diff --git a/root/usr/share/firewall4/templates/ruleset.uc b/root/usr/share/firewall4/templates/ruleset.uc
+index c021bbb..99f6ac7 100644
 --- a/root/usr/share/firewall4/templates/ruleset.uc
 +++ b/root/usr/share/firewall4/templates/ruleset.uc
 @@ -529,6 +529,13 @@ table bridge fw4 {
@@ -26,9 +23,11 @@ Subject: [PATCH] firewall4: include Wi-Fi APs in bridge flowtable and bypass mDN
  		meta l4proto { tcp, udp } flow offload @fb;
  	}
  }
+diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
+index 16f06c0..90df342 100644
 --- a/root/usr/share/ucode/fw4.uc
 +++ b/root/usr/share/ucode/fw4.uc
-@@ -664,15 +664,21 @@ return {
+@@ -694,15 +694,21 @@ return {
  		let entry;
  
  		if (dir) {
@@ -55,3 +54,6 @@ Subject: [PATCH] firewall4: include Wi-Fi APs in bridge flowtable and bypass mDN
  	},
  
  	read_state: function() {
+-- 
+2.39.5
+

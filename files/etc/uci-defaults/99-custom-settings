@@ -9,6 +9,8 @@ commit network
 UCIEOF
 if [ -f /etc/init.d/packet_steering ]; then
     /etc/init.d/packet_steering disable 2>/dev/null || true
+    /etc/init.d/airoha-irq-affinity disable 2>/dev/null || true
+    /etc/init.d/ponwrt-net-tune disable 2>/dev/null || true
     /etc/init.d/packet_steering stop 2>/dev/null || true
 fi
 

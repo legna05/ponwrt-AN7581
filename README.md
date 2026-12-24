@@ -1,4 +1,4 @@
-# PonWrt AN7581 增强版固件 (Linux 6.18)
+# PonWrt AN7581 增强版固件 (Linux 6.18.67)
 
 简体中文 | [English](README_en.md)
 
@@ -10,23 +10,27 @@
 
 > [!IMPORTANT]
 > **项目定位与测试范围声明**
-> 本项目基于上游 [pbs05/ponwrt](https://github.com/pbs05/ponwrt)（ImmortalWrt / Linux `6.18`）定制增强。**所有调优与固件主要围绕 FiberHome HG5585F-CT（电信版）实机编译、调优与验证；其余 11 款 AN7581 PON 型号由多机型配置同批打包提供，均无实机测试。**
+> 本项目基于上游 [pbs05/ponwrt](https://github.com/pbs05/ponwrt)（当前同步至 `22ef18f9` / ImmortalWrt / Linux `6.18.67`，已保留与上游共同 Git 历史以便持续追踪同步）定制增强。**所有调优与固件主要围绕 FiberHome HG5585F-CT（电信版）实机编译、调优与验证；其余 15 款 AN7581 PON 型号由多机型配置同批打包提供，均无实机测试。**
 > 刷机前请务必自行备份原厂分区、Wi-Fi 校准（EEPROM）以及 PON / 宽带认证配置。
 
-以下仅聚焦列出本项目相比上游 PonWrt 的核心差异与现已支持的全量型号。
+以下列出当前支持的全部 AN7581 型号，以及本仓库相对上游 `pbs05/ponwrt`（`22ef18f9`）的**所有差异**。
 
 ---
 
-## 一、支持的所有 AN7581 型号
+## 一、支持的所有 AN7581 型号（共 16 款）
 
-每次 CI 编译基于 `CONFIG_TARGET_MULTI_PROFILE=y` 与独立 RootFS 自动生成全部 **12 款 AN7581 PON 机型镜像**，均同时包含 `-squashfs-sysupgrade.itb`（系统升级）、`-initramfs-recovery.itb`（U-Boot 恢复）、单文件 `.sha256`、`ponwrt-airoha-an7581.manifest` 及汇总 `sha256sums.txt`：
+每次 CI 编译基于 `CONFIG_TARGET_MULTI_PROFILE=y` 与独立 RootFS 自动生成全部 **16 款 AN7581 PON 机型镜像**，均同时包含 `-squashfs-sysupgrade.itb`（系统升级）、`-initramfs-recovery.itb`（U-Boot 恢复）、单文件 `.sha256`、`ponwrt-airoha-an7581.manifest` 及汇总 `sha256sums.txt`：
 
 | 厂商 | 型号 | 镜像 Profile 前缀 | 硬件概况 | 测试状态 |
 | :--- | :--- | :--- | :--- | :--- |
 | **FiberHome** | **HG5585F-CT（电信版）** | `ponwrt-airoha-an7581-fiberhome_hg5585f-ct` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | **主力实机编译与验证** |
+| **FiberHome** | HG5585F-CT (USB-SFP) | `ponwrt-airoha-an7581-fiberhome_hg5585f-ct-usb-sfp` | HG5585F-CT USB 转 SFP 光口变体 | 同批出包，无实机测试 |
 | **FiberHome** | HG5585F-CU（联通版） | `ponwrt-airoha-an7581-fiberhome_hg5585f-cu` | AN7581 + MT7916D Wi-Fi 6 + USB | 同批出包，无实机测试 |
+| **FiberHome** | HG5585F-CU (USB-SFP) | `ponwrt-airoha-an7581-fiberhome_hg5585f-cu-usb-sfp` | HG5585F-CU USB 转 SFP 光口变体 | 同批出包，无实机测试 |
+| **FiberHome** | HG5385F-CT（电信版） | `ponwrt-airoha-an7581-fiberhome_hg5385f-ct` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | 同批出包，无实机测试 |
+| **FiberHome** | HG5385F-CT (USB-SFP) | `ponwrt-airoha-an7581-fiberhome_hg5385f-ct-usb-sfp` | HG5385F-CT USB 转 SFP 光口变体 | 同批出包，无实机测试 |
 | **FiberHome** | HG5382A | `ponwrt-airoha-an7581-fiberhome_hg5382a` | AN7581 + 2.5G 有线光猫 | 同批出包，无实机测试 |
-| **FiberHome** | AN4475-G2 | `ponwrt-airoha-an7581-fiberhome_an4475-g2` | AN7581 + 10G xPON / FTTR 平台（注：未默认编入 MT7990 Wi-Fi 7 驱动） | 同批出包，无实机测试 |
+| **FiberHome** | AN4475-G2 | `ponwrt-airoha-an7581-fiberhome_an4475-g2` | AN7581 + 10G xPON / FTTR 平台（未默认编入 MT7990 Wi-Fi 7 驱动） | 同批出包，无实机测试 |
 | **ZNXT** | ZN504XG-D | `ponwrt-airoha-an7581-znxt_zn504xg-d` | AN7581 + EN8811H 2.5G 纯有线光猫 | 同批出包（当前以 HG5585F-CT 验证为主） |
 | **ZNXT** | ZN515XG-D | `ponwrt-airoha-an7581-znxt_zn515xg-d` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | 同批出包，无实机测试 |
 | **H3C** | HM2004-DU | `ponwrt-airoha-an7581-h3c_hm2004-du` | AN7581 + MT7916D Wi-Fi 6 + 2.5G + USB | 同批出包，无实机测试 |
@@ -41,58 +45,84 @@
 
 ---
 
-## 二、与上游 PonWrt 的核心差异
+## 二、与上游 `pbs05/ponwrt` 的全部差异
+
+> 上游 `pbs05/ponwrt`（`22ef18f9`，Linux `6.18.67`）现已原生合入 MT7916 WED + 98K NPU 卸载基础栈（PR #140）、`HG5385F-CT` 机型（PR #144）、QDMA 中断分散（PR #146）、按内存缩放缓冲（PR #147）、NPU mailbox 排序（PR #133）、异步 PON 分类器回收（PR #48）、TX 忙环保护与 PSE 预留读修复（PR #65/#77/#37）以及 Linux `6.18.67` BBRv3。
+> 下文精确列出**本仓库在上游 `22ef18f9` 之上保留或新增的全部差异**。
 
 ### 差异速览
 
-| 模块 | 上游 `pbs05/ponwrt` 默认状态 | 本项目增强与修复 |
+| 维度 | 上游 `pbs05/ponwrt`（`22ef18f9`） | 本仓库增强与差异 |
 | :--- | :--- | :--- |
-| **Wi-Fi 硬件卸载与稳定性** | 无 WED v1 TX + MT7916 98K NPU 双核快路径及自愈闭环，Rekey 易断流、SER 后 NPU 退役或 WED 卡死 | **WED v1 TX + 98K NPU 双核快路径 + 三防微补丁 + `138/139` Rekey/SER/L2 自愈 + `hostapd` OOM 保护 + 四核零撞核调度** |
-| **XG-PON / OLT 兼容与参数防丢** | `O5` 稳态偶发 `RX MBI FIFO overrun` 断流（Issue #17）；升级易丢 `/etc/config/pon`；缺冷机激光防抖 | **`patches/05` 自动 `restart_mac` 自愈 + EN7572 冷机防抖 + Web LOID 补零/Wire Bytes + 升级自动防丢** |
-| **以太网、PPE 双栈卸载与底层稳定** | `eth0` 存在 RXCSUM 误杀丢包；缺 E2 芯片校准与 2.5G HSGMII 失锁恢复；跨口 L2 漫游易撞表；PCI 关钟原子睡眠；仅走 `aes-generic` | **`952`+`eth0 rx off` 零丢包 + `609-03`/`745`/`746`/`998-07`/`998-08` + PR `#68/#74/#78/#140` + `fw4 005/006` + ARM64 NEON AES（剔除 EIP-93）** |
-| **512MB 内存工程与透明代理** | 未集成 Honk eBPF/BTF；无 cgroup/jemalloc 精细治理，高负载易触发 ZRAM 换页抖动或常驻冗余组件吃内存 | **原生 `Honk` eBPF + 父/子 cgroup `high=max / max=288M` & jemalloc `narenas:1,tcache_max:4096` + `4MB` Socket / `swappiness=10` + 停空转 `ttyd`/删 `ovpn`/精简 Tailscale 核心（保留依赖）** |
-| **IPTV 1302 与组播代理** | 无单线复用网桥 FDB 防翻转与 `br-iptv` 代理开箱支持 | **`patches/03` 关闭组播口学习 + BNG MAC 静态固化 + 预置 `br-iptv` & `rtp2httpd`（4MB UDP 缓冲）** |
-| **LuCI 主题与运维观测** | 默认 Bootstrap 主题，缺 AN7581 NPU / HQoS / 三温与多核 CPU 遥测 | **默认 MaoFan `v1.3.0`（含 `maofan-stun` 与 `patches/06`）+ `Vantage`/`Footstrap` + NPU / 三温 / 4 核 CPU 看板** |
-| **CI 构建流水线** | 独立 Release 构建，未聚合三合一构建缓存，全架构编译 host Rust 极慢且受 `ci-llvm` 404 影响 | **`.ccache` + `staging_dir/host*` + `tool*` 三合一缓存轮转 + Rust `download-ci-llvm=false` & `AArch64;X86` 裁剪（冷编提速 ~75%）+ 全 12 款镜像归档** |
+| **Airoha 内核补丁** | 上游基础 6.18.67 补丁集 | 新增 **13 个定制补丁**：`745`、`746`、`940-05/06`、`952`、`953`、`998-05/06/07/08`、`998-14/15/16` |
+| **FullCone NAT 全栈** | 无 BCM FullCone NAT 支持 | 新增通用内核补丁 `982–985` + `libnftnl/002` + `nftables/103` + `fw4/001`（默认关闭 `fullcone=0` 优先硬件直转，可按需开启） |
+| **内核配置与板级/DTS** | 默认 `aes-generic`，无 BTF/KPROBES/WATCHDOG_SYSFS | 开启 ARM64 NEON 位切片 AES（剔除 EIP-93）、`DEBUG_INFO_BTF`/`KPROBES`/`BPF_EVENTS`、`WATCHDOG_SYSFS`、`procd` 28s 看门狗对齐、`07_an7581_bsp_wifi_mac`、DTS/LED 补强、`kmod-regulator-userspace-consumer` |
+| **Wi-Fi (`mt76`) 与 `firewall4`** | 上游 `mt76` 未解除 SER 后 NPU `retired`；`fw4` 无 Honk 门控/TUN 排除/硬卸载加固 | 新增 `mt76` `137`/`138`（SER 恢复与 `PS_SYNC v2`）；`firewall4` `001–006` + `55-fw4-offload-check` / `50-fw4-bridge-reload` / `55-fw4-pppoe-reload` 热插拔护栏 |
+| **中断亲和与网络/内存调优** | 上游 `airoha-irq-affinity` + `ponwrt-net-tune` | `99-custom-settings` 统一禁用上游两脚本，改由 `ponwrt-net-tuning.sh` + `mt7916-cpu-affinity.sh` 接管：全 bank 4 核零撞核隔离、`eth0 rx off`、`pon0 gro off`、按内存分档缓冲（`256M→2M / 512M→4M / 1G+→8M`）、`hostapd` OOM 保护、SoC `performance` 满频 |
+| **PON 链路自愈与 IPTV 1302** | 无 XG-PON `O5` MBI Overrun 自愈、无 IPTV FDB 防翻转与多厂商 OLT 补丁 | 8 个浮动 Feed 补丁（`patches/01–08`，`apply_feed_patch` 容错应用）+ `airoha-pond`/`airoha-pon-debug`/PON 诊断页 + `backup/restore-fiberhome-pon.sh` + `br-iptv` & `rtp2httpd`（含 `95-iptv-m3u-ip`） |
+| **透明代理与 512MB 内存工程** | 无 Honk / Lucky | 原生集成 `honk` + `luci-app-honk` + `honk-ppe-gate.sh` + `sb/sb-bonk/sb-honk`（cgroup `high=max / max=288M` + jemalloc `narenas:1,tcache_max:4096`）、`lucky` + `luci-app-lucky`、`ddns-scripts-cloudflare`、`zram-swap`、停空转 `ttyd`、删 `ovpn`/精简预装 `tailscale` |
+| **LuCI 主题与硬件观测** | 默认 Bootstrap，缺三温/分核 CPU/NPU 看板 | 自动追踪最新 **MaoFan（猫点饭）** Release（当前 `v1.3.2`，原生 AN7581 光口/光功率/光温与硬件卸载统计）并设为默认 + 完整 **Vantage** & **Footstrap** + `luci-app-airoha-npu` + `/sbin/tempinfo`（三温）+ `/sbin/cpuusage`（4 核实时） |
+| **CI/CD 流水线** | 官方按目标构建 | `build-zn504.yml` 单次全量产出 16 款 AN7581 PON 机型 + `.ccache`/`host*`/`tool*` 三合一缓存轮转 + Rust `download-ci-llvm=false` & `AArch64;X86` 裁剪（冷编提速 ~75%） |
 
-### 1. Wi-Fi 6 硬件加速（WED v1 TX + 98K NPU RX）与长稳自愈
-* **完整 98K NPU + WED v1 卸载栈**：引入内核补丁 `990–998`、`948` 与 `mt76` 补丁 `130–139`，默认启用 WED1 TX 卸载（`wed_enable=Y`、`wed_red_enable=Y`）与 MT7916 98K NPU 双核快路径 RX（`npu_enable=Y`、`npu_fast_flag=Y`），支持 HG5585F / ZN515XG-D / HM2004-DU（带 NPU 初始化失败平滑回退）并将 Non-Cacheable DMA 替换为逐描述符 Cacheable `GFP_DMA32` 页；上述 4 个开关均可在 `/etc/modules.d/mt7915e` 免重刷切换。
-* **98K NPU 固件三防补齐与多核死锁加固**：内核 `948` 补丁开启 PSE Port 7 共享缓冲池（清零 `REG_FE_PSE_FC_CFG BIT(23)`）；`package/firmware/airoha-en7581-mt7916-npu-firmware/patch_tdma_lock.py` 为 98K 固件注入 `lock_id=10` 硬件互斥锁、持锁后 `fence iorw, iorw`、`0x5B50` 原地 `tdma_length_guard` 与 `pkt_idx`/`len` 边界检查，与上游 PR #140 工具链产物逐比特一致。
-* **Rekey 不清 BA 窗口与 L1/L2 SER 全链路自愈**：
-  * `139` 补丁新增 `mt7915_npu_is_98k()` 判定，修复周期性 GTK 密钥重协商（`SET_KEY`）清空 98K NPU BA 重排窗口导致的「Wi-Fi 满格假死/断流」，支持与硬件 RX BA 锁步同步并在客户端真正离开 `STA_ASSOC` 时安全清理；
-  * `997`、`137`、`138` 补丁回移上游 `mt7915` SER / `PS_SYNC v2` 修复，保留 SER 期间 `MT_INT_MCU_CMD` 透传与 WDMA `RX_INFO{1,2,3}_PRERES`，修复 `mtk_wed_tx_ring_setup()` 误覆写环基址问题，取消 SER 永久置 `retired=true` 限制，并在 L2 全复位时串行停 WED、排空 98K PCIe 事务后再对称恢复；
-  * `ponwrt-net-tuning.sh` 为 `hostapd` 设置 `oom_score_adj=-500` 防极端内存压力误杀；`99-custom-settings` 不再强制覆写用户无线配置，并自动清理旧版遗留的 `max_inactivity=60` 以恢复官方默认 `300s`。
-* **免配置校准与四核零撞核中断亲和**：`10-mt7916-an-eeprom`（`START=08`）自动提取并校验 `factory` 校准，`mt7916-cpu-affinity.sh` 与 `ponwrt-net-tuning.sh` 实行 `board_name` 机型白名单隔离（不误伤其余型号），将 `mt7915e`+2.4G NPU+PON / `airoha_eth` / 5G NPU / `mt76-tx` 隔离至 CPU0–CPU3，并对 `phy1-ap0` 精准启用 `rps_cpus=3`。
+### 1. Airoha 内核定制补丁（`target/linux/airoha/patches-6.18/`，共 13 个）
+* **`745-net-pcs-airoha-extend-manual-rx-calib-to-E2-silicon.patch`**：将 AN7581 PCS 手动 RX 校准扩展至 **E2 步进芯片**，消除冷启 RX 卡死。
+* **`746-net-dsa-mt7530-pre-deassert-phy-reset-gpios-before-mdio-scan.patch`**：在 MT7530 MDIO 扫描前预先释放子 PHY `reset-gpios`。
+* **`940-05-udp-fraglist-propagate-dsfield-and-hop-limit.patch`**：UDP GRO fraglist 分段保留 DSCP / ECN 与 Hop-Limit（PR #74）。
+* **`940-06-ipmr-validate-gso-mtu.patch`**：IPv4 组播路由转发校验 GSO MTU（PR #76）。
+* **`952-net-airoha-wire-rxcsum-feature-in-set-features.patch`**：打通 `airoha_eth` `NETIF_F_RXCSUM` 真开关（联动 `REG_GDM_FWD_CFG` 硬件校验掩码与软件回退），配合运行时 `ethtool -K eth0 rx off` 彻底根治挂接内置 MT7530 交换机的 `eth0` 误杀合法 TCP 帧丢包（`pon0` 与 `lan1` 仍保持硬件校验卸载）。
+* **`953-net-airoha-reuse-skb-dev-on-scattered-rx-fragments.patch`**：修复 `airoha_qdma_rx_process()` 在分片 RX 续描述符 `msg1 == 0` 时静默丢包的问题（保留穿插 PON 控制帧优先级，续片解析失败时复用 `q->skb->dev`）。
+* **`998-05-net-pcs-airoha-propagate-config-errors.patch`** & **`998-06-net-pcs-airoha-recover-hsgmii-rx-lock.patch`**：Airoha PCS 配置错误传播与 2.5G HSGMII RX 失锁自动恢复（PR #68）。
+* **`998-07-net-airoha-refuse-HW-programming-on-cross-ingress-L2-collision.patch`**：跨入向口 L2 碰撞防护——10 秒窗口内检测到同一 MAC 对从不同入向口切换（如 Wi-Fi 主路由与副 AP 漫游切换）时拒绝下发硬件 L2 表项并自动拆除冲突流回退软件桥，10 秒后恢复硬件卸载。
+* **`998-08-net-airoha-share-fallback-mac-base-across-gdms.patch`**：无出厂 MAC 分区（全 `0xff`）的裸板在同控制器多 GDM 间共享随机 OUI 前 3 字节，避免触发 `-EINVAL` 导致硬件转发被禁用。
+* **`998-14-net-airoha-fix-ipv6-wed-and-bridge-smac.patch`**：修复 IPv6 WED 卸载与网桥源 MAC（SMAC）处理。
+* **`998-15-net-airoha-ppe-sync-mtu-and-updmem-across-all-ppes.patch`**：跨全部 PPE 实例同步 MTU 与 UPDMEM。
+* **`998-16-net-airoha-wed-fix-ser-irq-and-wdma-restart.patch`**：保留 SER 期间 `MT_INT_MCU_CMD` 透传与 WDMA `RX_INFO{1,2,3}_PRERES`，修复 `mtk_wed_tx_ring_setup()` 环基址覆盖与 WDMA 重启。
 
-### 2. XG-PON / EPON 链路自愈、OLT 兼容与参数防丢
-* **XG-PON `O5` MBI Overrun 自愈（`patches/05`）**：针对上游 `openwrt-pon-drivers` Issue #17，在 `O5` 稳态下监控持续超过 5s 且累计 >= 10 次的 `RX MBI FIFO overrun` 自动执行 `restart_mac`（带 60s 冷却与 `xgpon_rx_overrun_recovery` 模块参数开关）。
-* **OLT 认证与多厂商兼容增强（`patches/01`, `02`, `07`, `08`）**：集成 EN7572 激光冷启动采样防抖保护；LuCI 支持切换 24 字节 LOID 补零方向并直显 16 进制 Wire Bytes 报文；`patches/07` 保留 OLT 下发的全部 CTC OAM VLAN 实例（上限 32 条，解决多业务 VLAN 丢弃）；`patches/08` 补充华为 GPON/XG-PON OLT 私有 ME（`0xfff9`/`0xffb1`/`65330`/`65346`）与 `ANI-G` 实例 `1` 响应；同步补齐 Nokia XG-040G-MD `lan1` 默认 LED 规则与保配置升级迁移脚本。
-* **认证参数自动守护**：内置 `/usr/sbin/backup-fiberhome-pon.sh` 与 `/usr/sbin/restore-fiberhome-pon.sh`，自动将 `/etc/config/pon`、Honk 及按需安装的 Tailscale 配置目录写入 `/etc/sysupgrade.conf` 白名单。
+### 2. FullCone NAT 全栈支持（内核 + `libnftnl` + `nftables` + `fw4`）
+* 新增 `target/linux/generic/hack-6.18/982–985`（BCM FullCone NAT 支持、nftables 接入、未确认 NAT 元组预留、期望提前预留），配套 `package/libs/libnftnl/patches/002`、`package/network/utils/nftables/patches/103` 与 `firewall4/patches/001`。
+* `firewall.config` 默认保持 `flow_offloading=1`、`flow_offloading_hw=1`、`fullcone=0`、`packet_steering=0` 以优先保障稳定硬件直转，需要时可在防火墙界面按需开启 FullCone。
 
-### 3. 以太网零丢包、PPE 双栈硬件流卸载与底层加固
-* **`eth0` (`GDM1`) 丢包根治与多机型硬件底层修复**：
-  * 补丁 `952` 打通 `airoha_eth` `NETIF_F_RXCSUM` 真开关（联动 `REG_GDM_FWD_CFG` 硬件校验掩码与软件回退），默认对挂接内置 MT7530 交换机的 `eth0` 执行 `ethtool -K eth0 rx off`，彻底消除 `GDM_TCP_CKSUM_MASK` 误杀合法 LAN TCP 帧（`pon0` 与 `lan1` 仍保持硬件校验卸载）；
-  * 补丁 `953` 修复 `airoha_qdma_rx_process()` 在分片 RX 续描述符 `msg1 == 0` 时静默丢包的问题（保留 `922` 穿插 PON 控制帧优先级，仅在续片解析失败时复用 `q->skb->dev`）；
-  * 底层稳定性补丁：`609-03` 修复 `en7581_pci_disable()` 在 CCF 原子上下文睡眠（`usleep_range` → `mdelay(2)`）；`745` 将 AN7581 PCS 手动 RX 校准扩展至 **E2 步进芯片**（消除冷启 RX 卡死）；`746` 在 MT7530 MDIO 扫描前预先释放子 PHY `reset-gpios`；`998-08` 为无出厂 MAC 分区（全 `0xff`）的裸板在同控制器多 GDM 间共享随机 OUI 前 3 字节，避免触发 `-EINVAL` 禁用硬件转发；
-  * 合并上游精选补丁：`946-04`（PR #78 PSE 预留页显式写选择器）、`940-05`（PR #74 UDP GRO fraglist 保留 DSCP/ECN/TTL）、`998-05`/`998-06`（PR #68 PCS 错误传播与 2.5G HSGMII RX 失锁自动恢复），开启 `CONFIG_WATCHDOG_SYSFS=y` 配合 `procd` 看门狗补丁自动对齐 AN7581 28s 硬件上限，并默认开启 `pon0 gro off` 规避 PPPoE IPv6 聚合拖动卡顿。
-* **双栈 PPE 硬件加速、漫游防撞表与重拨自愈**：通过 `931`、`932`、`991`、`996`、`997`、`998-01~03` 等内核补丁修复 WAN IPv6 PPPoE、双 PPE MTU/UPDMEM 同步、网桥从端口、上行 `IB2_FAST_PATH`、缓存流重绑定与 QDMA0 硬件 WRED；新增 **`998-07`** 跨入向口 L2 碰撞防护（10s 窗口内检测到同一 MAC 对从不同口切换——如 Wi-Fi 主路由与副 AP 漫游切换——时自动拆除冲突硬件 L2 子流回退软件桥，10s 后恢复硬件卸载）；默认开启 `flow_offloading=1`、`flow_offloading_hw=1`，保持 `fullcone=0` 与 `packet_steering=0` 确保稳定硬件直转；配合 `firewall4` `003`/`004`/`005`/`006` 补丁（排除 L3 TUN 与组播、sysfs `devtype` 回退、以太网/PPP 白名单、逐设备隔离防整表降级及 `macvlan` 下层口流表支持）与 `fw4-offload-check.sh` 热插拔校准脚本，确保 PPPoE 重拨后 `flowtable ft` 与 `flags offload` 持续生效。
-* **剔除 EIP-93 负优化 + 开启 ARM64 NEON 位切片 AES**：关闭 `kmod-crypto-hw-eip93` 与 `cryptodev` 避免 DMA 刷脏和优先级倒挂，同时在 `target/linux/airoha/an7581/config-6.18` 开启 `CONFIG_CRYPTO_AES_ARM64` / `CONFIG_CRYPTO_AES_ARM64_BS` / `CONFIG_CRYPTO_AES_ARM64_NEON_BLK` 等主线 ARM64 NEON AES 加速（`prio=250/225/200` 全面替代 `aes-generic`），充分释放 4 核 Cortex-A53 `asimd` 算力。
-* **多机型 USB 供电兜底**：内置 `kmod-regulator-userspace-consumer=y`，防止 Nokia XG-040G-MD 等使用 `regulator-output` 的机型在开机 ~34s 内核 regulator 清理阶段意外断电。
-* **Honk eBPF、512MB 内存精细治理与轻量 VPN 依赖**：
-  * 内核开启 `DEBUG_INFO_BTF`、`KPROBES`、`BPF_EVENTS`、`nfnetlink_queue`、`veth`，原生集成 `honk`、`luci-app-honk` 与 `/usr/libexec/honk-ppe-gate.sh`（按 mark 门控防止劫持流被 PPE 误接管）；
-  * **512MB 内存工程优化**：在 `honk.init` 与 `ponwrt-net-tuning.sh` 中将 `honk` 父+子 cgroup 统一设为 `memory.high=max`、`memory.max=288 MiB`（彻底取消软限流引起的 ZRAM 换页抖动，同时保留硬 OOM 保险丝防拖垮整机），并将 `honk-core` jemalloc 参数收紧为 `narenas:1,tcache_max:4096`（抑制多线程内存碎片滞留与定时 reload 膨胀）；默认停用空转的 `ttyd` 开机自启（保留 LuCI 入口按需开启）、关闭闲置 `kmod-ovpn-backports`，并移除预装的 `tailscale` 核心与 LuCI（完整保留 `kmod-tun`/`ca-bundle`/`ip-full`/`nftables-json`、`firewall4` TUN 流表排除与 `tailscale0` 调优护栏，按需 `apk add tailscale` 即装即用）；
-  * 预装 `ddns-scripts-cloudflare`、`zram-swap` (`lzo-rle`)；网络栈采用 `4MB`（`4194304`）Socket 缓冲上限（放行 `rtp2httpd` 4MB UDP 缓冲并抑制 4K 代理突发膨胀）、`vm.swappiness=10`、`bbr + fq_codel`、`netdev_max_backlog=4096`、`nf_conntrack_max=32768` + `nf_conntrack_tcp_be_liberal=1`、SSDP/WSD 组播幂等 `NOTRACK`、禁用 `br-lan` IGMP Snooping 保护 mDNS/HomeKit、局域网 NTP 重定向与 SoC 满频 `performance` (1.2GHz) 调度。
+### 3. 内核配置、DTS、板级与基础系统改动
+* **内核配置（`target/linux/airoha/an7581/config-6.18` & `an7583/config-6.18`）**：
+  * 关闭 `kmod-crypto-hw-eip93` 与 `cryptodev` 避免 DMA 刷脏和优先级倒挂，开启 `CONFIG_CRYPTO_AES_ARM64` / `CONFIG_CRYPTO_AES_ARM64_BS` / `CONFIG_CRYPTO_AES_ARM64_NEON_BLK` 等主线 ARM64 NEON 位切片 AES（全面替代 `aes-generic`）；
+  * 开启 `CONFIG_WATCHDOG_SYSFS=y`（配合 `procd/patches/001-watchdog-clamp-default-to-device-limit.patch` 自动对齐 AN7581 28s 硬件看门狗上限）；
+  * 开启 `DEBUG_INFO_BTF`、`DEBUG_INFO_BTF_MODULES`、`MODULE_ALLOW_BTF_MISMATCH`、`KPROBES`、`BPF_EVENTS`、`nfnetlink_queue`、`veth` 供 Honk eBPF 使用。
+* **DTS 与板级脚本**：微调 `an4475-g2` / `hg5585f-ct` / `hm2004-du` DTS 与 `an7581.mk`；新增 `07_an7581_bsp_wifi_mac`（preinit 阶段预读 BSP Wi-Fi MAC）、`01_leds` 补全与 `99-hg-lan1-led`（升级迁移 LED 规则）；删除旧版 `target/linux/airoha/an7581/base-files/etc/init.d/mt7916_affinity` 统一并入 `files/` 调优体系；内置 `kmod-regulator-userspace-consumer=y` 防止 Nokia XG-040G-MD 等 `regulator-output` 机型开机 ~34s USB 断电。
+* **基础包定制**：调整 `config_generate`、`sysupgrade`、`autocore`、`cpufreq`（默认 `performance` 1.2GHz 满频）、`firewall.config`、`dropbear.init`、`ppp.sh`，并新增 `rpcd/patches/133-rpcd-async-scan.patch`（Wi-Fi 异步扫描防界面阻塞）。
 
-### 4. IPTV 1302 根治与 `rtp2httpd` 代理
-* **FDB 翻转黑洞根治（`patches/03`）**：强制组播端口关闭 MAC 学习（`learning=0` + `isolate=1`），并在业务口探测锁定上游 BNG MAC 写入静态 FDB 条目，消除单线复用下组播覆写业务 FDB 导致的 Error 1302。
-* **开箱即用代理网桥**：预置 `br-iptv`（`pon0.45` + `pon0.50`）与 `rtp2httpd`（监听 `4022` 端口、默认 4MB UDP 接收缓冲，内置 `/www/iptv.m3u` 并由热插拔脚本随 LAN IP 自动同步）。
+### 4. Wi-Fi (`mt76`)、`firewall4` 与运行时统一调优栈
+* **`mt76` 补丁**：新增 `137-mt7915-npu-allow-ser-restart.patch`（取消 SER 后 NPU 永久置 `retired=true`）与 `138-mt7915-backport-upstream-ser-ps-and-reset-fixes.patch`（回移上游 SER / `PS_SYNC v2` 与 L2 全复位对称恢复）。
+* **`firewall4` 补丁（`001–006`）**：除 FullCone（`001`）外，新增 Honk PPE 卸载门控（`002`）、排除 L3 TUN 接口（`003`）、网桥流表 Wi-Fi 卸载与控制面旁路（`004`）、硬件卸载设备过滤加固防单口故障引发整表降级（`005`）以及 `macvlan` 下层口流表支持（`006`）；配套热插拔脚本 `55-fw4-offload-check`、`50-fw4-bridge-reload`、`55-fw4-pppoe-reload` 与 `/usr/libexec/fw4-offload-check.sh`，确保 PPPoE 重拨或网桥变化后 `flowtable ft` 与 `flags offload` 持续生效。
+* **Wi-Fi 固件与免配置校准**：内置 `SingleSKU.dat`、`l1profile.dat`、`mt7916-sku*.dat`、`en7581_npu_{data,rv32}.bin` 及 `10-mt7916-an-eeprom` / `mt7916-an-eeprom` 自动提取校验 `factory` 校准数据。
+* **统一中断亲和与网络/内存调优**：
+  * `99-custom-settings` 默认禁用上游 `airoha-irq-affinity` 与 `ponwrt-net-tune` 避免规则冲突，统一由 `/usr/libexec/ponwrt-net-tuning.sh` + `/usr/libexec/mt7916-cpu-affinity.sh`（配合 `98-ponwrt-tuning`、`98-ponwrt-net`、`99-mt7916-cpu-affinity` 热插拔）接管；
+  * 对白名单机型（含 `hg5585f-*`、`hg5385f-*`、`zn515xg-d`、`hm2004-du`）实施全 bank `airoha_eth.0~3`/`4~7` 与 `mt7915e`/NPU/PON 4 核零撞核隔离，并对 `phy1-ap0` 精准启用 `rps_cpus=3`；
+  * 按整机内存自动分档缩放 Socket/TCP 缓冲（`256MB → 2MB`、`512MB → 4MB`、`1GB+ → 8MB`），配合 `99-ponwrt-optimized.conf`（`bbr + fq_codel`、`vm.swappiness=10`、`netdev_max_backlog=4096`、`nf_conntrack_max=32768`、`nf_conntrack_tcp_be_liberal=1`）、`eth0 rx off`、`pon0 gro off`、`hostapd` `oom_score_adj=-500`、SSDP/WSD 组播 `NOTRACK`、禁用 `br-lan` IGMP Snooping 保护 mDNS/HomeKit、局域网 NTP 重定向与 `30-sidestore.nft`。
 
-### 5. LuCI 主题与运维观测增强
-* **默认 MaoFan（猫点饭）`v1.3.0` 仪表盘**：集成 `maofan-data`、`maofan-stun`（RFC 5780 精准 NAT 探测）、`luci-theme-maofan`、`luci-app-maofan` 并设为默认主题（含零正则 conntrack 快路径补丁 `patches/06` 与 `/etc/init.d/maofan-collector` 自启权限加固），支持 SVG 实时连接流向图、3 秒级单设备速率与配置一键备份恢复，同时保留 **Vantage** 与 **Footstrap** 主题可选。
-* **硬件状态与实用工具**：集成 `luci-app-airoha-npu`（修正 NPU 回送计数误报）、增强版 `/sbin/tempinfo`（聚合 CPU / Wi-Fi / PON 光模块三温）与 `/sbin/cpuusage`（LuCI 概览页展示 `USR/SYS` 及 4 核 200ms 实时分核占用）、`luci-app-hqos`、`luci-app-cpufreq`、`luci-app-diskman`、`luci-app-ttyd`（保留入口、默认停用开机自启省 ~4 MiB 常驻内存）、uHTTPd `443` HTTPS 监听、`kmod-mtd-rw`、`ethtool`/`iperf3`，以及 `rpcd` 异步扫描（`133`）与刷机断连等待修复（`patches/04`）。
+### 5. PON 链路自愈、OLT 兼容与 IPTV 1302 根治（`patches/01–08`）
+* **`patches/01–08`（通过 `scripts/customize.sh` 的 `apply_feed_patch` 容错应用）**：
+  * `01`：EN7572 EPON 激光冷启动采样防抖保护；
+  * `02`：LuCI 支持切换 24 字节 LOID 补零方向并直显 16 进制 Wire Bytes；
+  * `03`：IPTV Error 1302 根治——强制组播口关闭 MAC 学习（`learning=0` + `isolate=1`）并锁定上游 BNG 静态 FDB，防止单线复用下组播翻转覆盖业务表项；
+  * `04`：LuCI 刷机断连等待修复；
+  * `05`：XG-PON `O5` 稳态 `RX MBI FIFO overrun` 自愈（持续 >5s 且累计 >=10 次自动 `restart_mac`，带 60s 冷却与 `xgpon_rx_overrun_recovery` 参数开关）；
+  * `06`：MaoFan 采集器零正则 conntrack 快路径补丁（上游已重构时自动检测并安全跳过）；
+  * `07`：保留 OLT 下发的全部 CTC OAM VLAN 实例（上限 32 条）；
+  * `08`：华为 GPON/XG-PON OLT 私有 OMCI ME（`0xfff9`/`0xffb1`/`65330`/`65346`）与 `ANI-G` 实例 `1` 响应兼容。
+* **PON 运维与 IPTV 代理**：新增 `airoha-pond`、`/usr/libexec/airoha-pon-debug`、PON 诊断 LuCI 页面（`view/pon/diagnostics.js`）、`/usr/sbin/backup-fiberhome-pon.sh` & `restore-fiberhome-pon.sh`、`/etc/sysupgrade.conf` 白名单（保护 `/etc/config/pon`、Honk 等配置升级不丢失）；预置 `br-iptv`（`pon0.45` + `pon0.50`）与 `rtp2httpd`（监听 `4022`、4MB UDP 缓冲、内置 `/www/iptv.m3u` 并由 `95-iptv-m3u-ip` 随 LAN IP 自动同步）。
 
-### 6. CI/CD 构建增强
-* 工作流 [build-zn504.yml](.github/workflows/build-zn504.yml) 采用 Ubuntu 24.04 + `.ccache` + `staging_dir/host*` + `tool*` 三合一缓存及 `cache-rollover` 旧缓存轮转，在 `scripts/customize.sh` 中禁用上游 Rust `download-ci-llvm` 404 并将 `aarch64` host Rust LLVM 后端裁剪为 `AArch64;X86`（冷编耗时缩短 ~75%），单次自动输出并校验全部 12 款 AN7581 PON 机型镜像。
+### 6. 透明代理、内网穿透与 512MB 内存工程
+* **Honk eBPF 透明代理**：原生集成 `package/honk`、`package/luci-app-honk`、`package/luci-lib-daeuniverse`、`/usr/libexec/honk-ppe-gate.sh`（按 mark 门控防止劫持流被 PPE 误接管）及 `/usr/bin/sb`、`sb-bonk`、`sb-honk` 快捷运维脚本。
+* **512MB 内存精细治理**：在 `honk.init` 与 `ponwrt-net-tuning.sh` 中将 `honk` 父/子 cgroup 统一设为 `memory.high=max`、`memory.max=288 MiB`（消除软限流引起的 ZRAM 换页抖动，同时保留硬 OOM 保险丝防拖垮整机），并将 `honk-core` jemalloc 收紧为 `narenas:1,tcache_max:4096`；默认停用空转 `ttyd` 开机自启（保留 LuCI 入口按需开启）、关闭闲置 `kmod-ovpn-backports`、移除预装 `tailscale` 本体（保留 `kmod-tun`/`ca-bundle`/`ip-full`/`nftables-json` 及 `fw4` TUN 排除护栏，按需 `apk add tailscale` 即装即用）。
+* **常用服务预装**：原生集成 `package/lucky` + `package/luci-app-lucky`、`ddns-scripts-cloudflare`、`zram-swap` (`lzo-rle`)、`luci-app-hqos`、`luci-app-cpufreq`、`luci-app-diskman`、uHTTPd `443` HTTPS 监听、`kmod-mtd-rw`、`ethtool`、`iperf3`。
+
+### 7. LuCI 主题与硬件遥测观测
+* **MaoFan（猫点饭）自动追踪最新正式版**：`scripts/customize.sh` 自动从 `huladabang/luci-theme-maofan` 拉取最新 `v*.*.*` Release Tag（当前为 **`v1.3.2`**，原生支持 Airoha AN7581 光口状态、收发光功率与光模块温度显示，修复硬件卸载/桥接 WAN 流量统计与大连接数 CPU 占用）并集成 `maofan-data`、`maofan-stun`、`luci-theme-maofan`、`luci-app-maofan` 设为默认主题。
+* **多主题可选**：内置完整的 **Vantage** 主题与仪表盘（`files/www/luci-static/vantage*`、`luci.vantage` ucode RPC）以及 **Footstrap** 主题（`luci-theme-footstrap`）。
+* **硬件状态面板**：集成 `package/luci-app-airoha-npu`（NPU 状态与卸载统计）、`/sbin/tempinfo` + `configs/temperature-rpc.uc` + `scripts/integrate-temperature.py`（聚合 CPU / Wi-Fi / PON 光模块三温）以及 `/sbin/cpuusage` + `scripts/patch-luci-cpuusage.sh`（LuCI 概览页展示 `USR/SYS` 与 4 核 200ms 实时分核占用）。
+
+### 8. CI/CD 构建流水线增强
+* 工作流 [build-zn504.yml](.github/workflows/build-zn504.yml) 基于 Ubuntu 24.04，采用 `.ccache` + `staging_dir/host*` + `tool*` 三合一缓存及 `cache-rollover` 旧世代缓存自动轮转；`scripts/customize.sh` 禁用上游 Rust `download-ci-llvm`（避免 404）并将 host Rust LLVM 后端裁剪为 `AArch64;X86`（冷编耗时缩短 ~75%），单次自动编译、校验并归档全部 16 款 AN7581 PON 机型镜像。
 
 ---
 

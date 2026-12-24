@@ -1,0 +1,420 @@
+diff --git a/airoha-ponctl/files/pon.config b/airoha-ponctl/files/pon.config
+index 7d4af05..d895a37 100644
+--- a/airoha-ponctl/files/pon.config
++++ b/airoha-ponctl/files/pon.config
+@@ -39,3 +39,4 @@ config oam 'line0_oam'
+ 	option loid ''
+ 	option loid_password ''
+ 	option ge_ports '1'
++	option multicast_gem_rx 'auto'
+diff --git a/airoha-ponctl/files/pon.init b/airoha-ponctl/files/pon.init
+index 7d3b176..48a83a6 100755
+--- a/airoha-ponctl/files/pon.init
++++ b/airoha-ponctl/files/pon.init
+@@ -4,19 +4,68 @@
+ START=18
+ USE_PROCD=1
+ 
++apply_multicast_gem_rx() {
++	local device="$1"
++	local setting="$2"
++	local dev_path="/sys/class/net/$device/xpon/multicast_gem_rx"
++	local mod_path="/sys/module/airoha_xpon/parameters/multicast_gem_rx"
++	local effective mod_val iptv_en iptv_uplink
++
++	case "$setting" in
++	''|default|auto|2) setting="auto" ;;
++	off|0|no|false) setting="off" ;;
++	on|1|yes|true) setting="on" ;;
++	*)
++		logger -t pon "invalid multicast_gem_rx '$setting' for '$device': use on, auto or off"
++		return 1
++		;;
++	esac
++
++	effective="$setting"
++	if [ "$setting" = "auto" ]; then
++		iptv_en="$(uci -q get iptv.config.enabled 2>/dev/null || echo 0)"
++		iptv_uplink="$(uci -q get iptv.config.uplink 2>/dev/null || echo pon0)"
++		if [ "$iptv_en" = "1" ] && [ "$iptv_uplink" = "$device" ]; then
++			# Dedicated L2 STB bridge (igmp_snooping=0) does not populate pon0->mc.
++			effective="on"
++		fi
++	fi
++
++	case "$effective" in
++	off) mod_val="0" ;;
++	on) mod_val="1" ;;
++	*) mod_val="2" ;;
++	esac
++
++	if [ -w "$dev_path" ]; then
++		printf '%s\n' "$effective" > "$dev_path" || {
++			logger -t pon "failed to apply multicast_gem_rx='$effective' on $dev_path"
++			return 1
++		}
++	elif [ -w "$mod_path" ]; then
++		printf '%s\n' "$mod_val" > "$mod_path" || {
++			logger -t pon "failed to stage multicast_gem_rx='$mod_val' on $mod_path"
++			return 1
++		}
++	fi
++	return 0
++}
++
+ apply_line() {
+ 	local section="$1"
+-	local device mode serial registration
++	local device mode serial registration mcast_gem
+ 
+ 	config_get device "$section" device
+ 	config_get mode "$section" mode
+ 	config_get serial "$section" serial_number
+ 	config_get registration "$section" registration_id
++	config_get mcast_gem "$section" multicast_gem_rx auto
+ 
+ 	[ -n "$device" ] || {
+ 		echo "xpon section '$section' has no device" >&2
+ 		return 1
+ 	}
++	apply_multicast_gem_rx "$device" "$mcast_gem" || return 1
+ 	[ -n "$serial" ] || serial=default
+ 	[ -n "$registration" ] || registration=default
+ 
+diff --git a/luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js b/luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js
+index 278c5d8..01ba3af 100644
+--- a/luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js
++++ b/luci-app-iptv/htdocs/luci-static/resources/view/iptv/config.js
+@@ -13,6 +13,25 @@ function validateIfname(sectionId, value) {
+ 	return true;
+ }
+ 
++function validateEgressQos(sectionId, value) {
++	var tokens, i;
++
++	if (!value)
++		return true;
++
++	value = value.trim();
++	if (/^[0-7]$/.test(value))
++		return true;
++
++	tokens = value.split(/\s+/);
++	for (i = 0; i < tokens.length; i++) {
++		if (!/^[0-9]+:[0-7]$/.test(tokens[i]))
++			return _('Enter a single 802.1p priority (0-7) or space-separated mappings such as "0:4" or "0:4 1:4".');
++	}
++
++	return true;
++}
++
+ return view.extend({
+ 	load: function() {
+ 		return network.getDevices();
+@@ -32,6 +51,12 @@ return view.extend({
+ 		o.default = '0';
+ 		o.rmempty = false;
+ 
++		o = s.option(form.Flag, 'preserve_config', _('Preserve manual network/firewall config'),
++			_('Do not overwrite /etc/config/network or /etc/config/firewall (useful when using omcproxy or custom VLAN/bridge rules). Note: reboots never rebuild existing IPTV configs automatically.'));
++		o.default = '0';
++		o.rmempty = false;
++		o.depends('enabled', '1');
++
+ 		currentPort = uci.get('iptv', 'config', 'lan_port');
+ 		lanPorts = devices.map(function(device) {
+ 			return device.getName();
+@@ -63,6 +88,13 @@ return view.extend({
+ 		o.rmempty = false;
+ 		o.depends('enabled', '1');
+ 
++		o = s.option(form.Value, 'service_egress_qos', _('Service VLAN Egress QoS (802.1p)'),
++			_('Optional. Required by some China Unicom / Telecom IPTV lines for authentication. Enter a single priority (0-7, maps all egress frames) or explicit netifd mappings (e.g. "0:4").'));
++		o.placeholder = '4';
++		o.rmempty = true;
++		o.validate = validateEgressQos;
++		o.depends('enabled', '1');
++
+ 		o = s.option(form.Value, 'multicast_vlan', _('Multicast VLAN'),
+ 			_('Optional. In separate multicast VLAN mode, IPv4 multicast flows downstream and IGMP is allowed upstream.'));
+ 		o.placeholder = '40';
+@@ -78,6 +110,13 @@ return view.extend({
+ 			return true;
+ 		};
+ 
++		o = s.option(form.Value, 'multicast_egress_qos', _('Multicast VLAN Egress QoS (802.1p)'),
++			_('Optional. Egress 802.1p priority mapping for the multicast VLAN device (e.g. "4" or "0:4").'));
++		o.placeholder = '';
++		o.rmempty = true;
++		o.validate = validateEgressQos;
++		o.depends('enabled', '1');
++
+ 		o = s.option(form.Value, 'igmp_vlan', _('IGMP upstream VLAN'),
+ 			_('Optional. Leave empty to use the multicast VLAN, or the service VLAN when no separate multicast VLAN is configured.'));
+ 		o.placeholder = _('Same as multicast traffic');
+@@ -85,6 +124,13 @@ return view.extend({
+ 		o.rmempty = true;
+ 		o.depends('enabled', '1');
+ 
++		o = s.option(form.Value, 'igmp_egress_qos', _('IGMP VLAN Egress QoS (802.1p)'),
++			_('Optional. Egress 802.1p priority mapping for the dedicated IGMP upstream VLAN device (e.g. "4" or "0:4").'));
++		o.placeholder = '';
++		o.rmempty = true;
++		o.validate = validateEgressQos;
++		o.depends('enabled', '1');
++
+ 		return m.render();
+ 	}
+ });
+diff --git a/luci-app-iptv/po/zh_Hans/iptv.po b/luci-app-iptv/po/zh_Hans/iptv.po
+index f63e7b6..095f1cf 100644
+--- a/luci-app-iptv/po/zh_Hans/iptv.po
++++ b/luci-app-iptv/po/zh_Hans/iptv.po
+@@ -57,3 +57,30 @@ msgstr "可选。留空时使用组播 VLAN；未设置独立组播 VLAN 时使
+ 
+ msgid "Same as multicast traffic"
+ msgstr "与组播流量相同"
++
++msgid "Enter a single 802.1p priority (0-7) or space-separated mappings such as \"0:4\" or \"0:4 1:4\"."
++msgstr "请输入单个 802.1p 优先级（0-7），或空格分隔的映射对（例如 \"0:4\" 或 \"0:4 1:4\"）。"
++
++msgid "Preserve manual network/firewall config"
++msgstr "保留手动网络/防火墙配置（不重建）"
++
++msgid "Do not overwrite /etc/config/network or /etc/config/firewall (useful when using omcproxy or custom VLAN/bridge rules). Note: reboots never rebuild existing IPTV configs automatically."
++msgstr "不覆写 /etc/config/network 与 /etc/config/firewall（适合手动配置 omcproxy 组播转发或自定义 VLAN/网桥规则的场景）。注：无论是否勾选，设备重启均不会自动重建已有配置。"
++
++msgid "Service VLAN Egress QoS (802.1p)"
++msgstr "业务 VLAN 出口 QoS（802.1p 优先级）"
++
++msgid "Optional. Required by some China Unicom / Telecom IPTV lines for authentication. Enter a single priority (0-7, maps all egress frames) or explicit netifd mappings (e.g. \"0:4\")."
++msgstr "可选。部分中国联通/电信 IPTV 线路认证要求出口 VLAN 携带 802.1p 优先级。可填单个数字（0-7，映射全部出口帧）或 netifd 映射格式（如 \"0:4\"）。"
++
++msgid "Multicast VLAN Egress QoS (802.1p)"
++msgstr "组播 VLAN 出口 QoS（802.1p 优先级）"
++
++msgid "Optional. Egress 802.1p priority mapping for the multicast VLAN device (e.g. \"4\" or \"0:4\")."
++msgstr "可选。组播 VLAN 设备的出口 802.1p 优先级映射（例如 \"4\" 或 \"0:4\"）。"
++
++msgid "IGMP VLAN Egress QoS (802.1p)"
++msgstr "IGMP 上行 VLAN 出口 QoS（802.1p 优先级）"
++
++msgid "Optional. Egress 802.1p priority mapping for the dedicated IGMP upstream VLAN device (e.g. \"4\" or \"0:4\")."
++msgstr "可选。独立 IGMP 上行 VLAN 设备的出口 802.1p 优先级映射（例如 \"4\" 或 \"0:4\"）。"
+diff --git a/luci-app-iptv/root/etc/config/iptv b/luci-app-iptv/root/etc/config/iptv
+index 24b99c9..ae46125 100644
+--- a/luci-app-iptv/root/etc/config/iptv
++++ b/luci-app-iptv/root/etc/config/iptv
+@@ -1,7 +1,11 @@
+ config iptv 'config'
+ 	option enabled '0'
++	option preserve_config '0'
+ 	option lan_port ''
+ 	option uplink 'pon0'
+ 	option service_vlan ''
++	option service_egress_qos ''
+ 	option multicast_vlan ''
++	option multicast_egress_qos ''
+ 	option igmp_vlan ''
++	option igmp_egress_qos ''
+diff --git a/luci-app-iptv/root/usr/libexec/iptv-apply b/luci-app-iptv/root/usr/libexec/iptv-apply
+index de20c95..ee2ba09 100755
+--- a/luci-app-iptv/root/usr/libexec/iptv-apply
++++ b/luci-app-iptv/root/usr/libexec/iptv-apply
+@@ -35,14 +35,65 @@ validate_vlan() {
+ 	[ "$vid" -ge 1 ] && [ "$vid" -le 4094 ]
+ }
+ 
++validate_egress_qos() {
++	local val="$1"
++	local tok from to
++
++	[ -z "$val" ] && return 0
++
++	# Allow a single 802.1p priority (0..7) as shorthand for mapping all 0..7 -> P
++	case "$val" in
++		[0-7]) return 0 ;;
++	esac
++
++	for tok in $val; do
++		case "$tok" in
++			*:*)
++				from="${tok%%:*}"
++				to="${tok#*:}"
++				case "$from" in ''|*[!0-9]*) return 1 ;; esac
++				case "$to" in [0-7]) ;; *) return 1 ;; esac
++				;;
++			*)
++				return 1
++				;;
++		esac
++	done
++	return 0
++}
++
++apply_egress_qos() {
++	local section="$1"
++	local val="$2"
++	local tok p
++
++	[ -n "$val" ] || return 0
++	case "$val" in
++		[0-7])
++			for p in 0 1 2 3 4 5 6 7; do
++				uci add_list "network.$section.egress_qos_mapping=$p:$val"
++			done
++			;;
++		*)
++			for tok in $val; do
++				uci add_list "network.$section.egress_qos_mapping=$tok"
++			done
++			;;
++	esac
++}
++
+ load_iptv_config() {
+ 	config_load iptv
+ 	config_get_bool ENABLED config enabled 0
++	config_get_bool PRESERVE_CONFIG config preserve_config 0
+ 	config_get LAN_PORT config lan_port
+ 	config_get UPLINK config uplink pon0
+ 	config_get SERVICE_VLAN config service_vlan
++	config_get SERVICE_EGRESS_QOS config service_egress_qos
+ 	config_get MULTICAST_VLAN config multicast_vlan
++	config_get MULTICAST_EGRESS_QOS config multicast_egress_qos
+ 	config_get IGMP_VLAN config igmp_vlan
++	config_get IGMP_EGRESS_QOS config igmp_egress_qos
+ }
+ 
+ find_br_lan() {
+@@ -110,12 +161,15 @@ validate_config() {
+ 	validate_ifname "$UPLINK" || fail "Invalid uplink device name"
+ 	[ "$LAN_PORT" != "$UPLINK" ] || fail "The LAN port and uplink must be different devices"
+ 	validate_vlan "$SERVICE_VLAN" || fail "Service VLAN must be between 1 and 4094"
++	validate_egress_qos "$SERVICE_EGRESS_QOS" || fail "Invalid Service VLAN egress QoS mapping"
+ 
+ 	if [ -n "$MULTICAST_VLAN" ]; then
+ 		validate_vlan "$MULTICAST_VLAN" || fail "Multicast VLAN must be between 1 and 4094"
+ 		[ "$MULTICAST_VLAN" != "$SERVICE_VLAN" ] || fail "Leave the multicast VLAN empty when it matches the service VLAN"
+ 	fi
++	validate_egress_qos "$MULTICAST_EGRESS_QOS" || fail "Invalid Multicast VLAN egress QoS mapping"
+ 	[ -z "$IGMP_VLAN" ] || validate_vlan "$IGMP_VLAN" || fail "IGMP upstream VLAN must be between 1 and 4094"
++	validate_egress_qos "$IGMP_EGRESS_QOS" || fail "Invalid IGMP VLAN egress QoS mapping"
+ 
+ 	[ -e "/sys/class/net/$LAN_PORT" ] || fail "LAN port $LAN_PORT was not found"
+ 	[ -e "/sys/class/net/$UPLINK" ] || fail "Uplink device $UPLINK was not found"
+@@ -237,6 +291,7 @@ write_network_config() {
+ 		uci set network.luci_iptv_service_vlan.ifname="$UPLINK"
+ 		uci set network.luci_iptv_service_vlan.vid="$SERVICE_VLAN"
+ 		uci set network.luci_iptv_service_vlan.name='ct-iptv-svc'
++		apply_egress_qos luci_iptv_service_vlan "$SERVICE_EGRESS_QOS"
+ 
+ 		if [ -n "$MULTICAST_VLAN" ]; then
+ 			uci set network.luci_iptv_multicast_vlan='device'
+@@ -244,6 +299,7 @@ write_network_config() {
+ 			uci set network.luci_iptv_multicast_vlan.ifname="$UPLINK"
+ 			uci set network.luci_iptv_multicast_vlan.vid="$MULTICAST_VLAN"
+ 			uci set network.luci_iptv_multicast_vlan.name='ct-iptv-mc'
++			apply_egress_qos luci_iptv_multicast_vlan "$MULTICAST_EGRESS_QOS"
+ 		fi
+ 
+ 		if [ "$IGMP_PORT" = 'ct-iptv-igmp' ]; then
+@@ -252,6 +308,7 @@ write_network_config() {
+ 			uci set network.luci_iptv_igmp_vlan.ifname="$UPLINK"
+ 			uci set network.luci_iptv_igmp_vlan.vid="$IGMP_VLAN"
+ 			uci set network.luci_iptv_igmp_vlan.name='ct-iptv-igmp'
++			apply_egress_qos luci_iptv_igmp_vlan "$IGMP_EGRESS_QOS"
+ 		fi
+ 
+ 		uci set network.luci_iptv_bridge='device'
+@@ -321,9 +378,32 @@ apply_bridge_mac_fix() {
+ 	fi
+ }
+ 
++sync_pon_multicast_gem_rx() {
++	local uplink="${UPLINK:-pon0}"
++	local dev_path="/sys/class/net/$uplink/xpon/multicast_gem_rx"
++	local cfg_mode
++
++	[ -w "$dev_path" ] || return 0
++	cfg_mode="$(uci -q get pon.line0.multicast_gem_rx 2>/dev/null || echo auto)"
++	case "$cfg_mode" in
++		off|0|no|false)
++			# Always respect an explicit user hard-off policy.
++			return 0
++			;;
++	esac
++
++	if [ "$ENABLED" -eq 1 ]; then
++		printf 'on\n' > "$dev_path" 2>/dev/null && \
++			logger -t iptv "enabled PON multicast_gem_rx on $uplink for L2 STB bridge"
++	else
++		printf '%s\n' "${cfg_mode:-auto}" > "$dev_path" 2>/dev/null || true
++	fi
++}
++
+ reload_runtime() {
+ 	if [ "$ACTION" = "boot" ]; then
+ 		apply_bridge_mac_fix
++		sync_pon_multicast_gem_rx
+ 		return 0
+ 	fi
+ 
+@@ -339,9 +419,38 @@ reload_runtime() {
+ 		fi
+ 		/etc/init.d/firewall reload || fail "firewall4 reload failed"
+ 	fi
++	sync_pon_multicast_gem_rx
+ }
+ 
+ load_iptv_config
++
++# Preserve user-edited network/firewall/omcproxy configurations when explicitly
++# requested, or across reboots once IPTV has already been provisioned.
++if [ "$PRESERVE_CONFIG" -eq 1 ]; then
++	apply_bridge_mac_fix
++	sync_pon_multicast_gem_rx
++	logger -t iptv "preserve_config enabled; skipping network/firewall rebuild"
++	exit 0
++fi
++
++if [ "$ACTION" = "boot" ]; then
++	if [ "$ENABLED" -eq 0 ] && ! uci -q get network.luci_iptv >/dev/null 2>&1; then
++		sync_pon_multicast_gem_rx
++		exit 0
++	fi
++	if [ "$ENABLED" -eq 1 ] && uci -q get network.luci_iptv >/dev/null 2>&1; then
++		# Existing IPTV config found on boot: never clobber user tweaks (e.g. omcproxy / QoS).
++		if [ ! -f "$NFT_FILE" ]; then
++			resolve_igmp_port
++			write_nft_rules
++		fi
++		apply_bridge_mac_fix
++		sync_pon_multicast_gem_rx
++		logger -t iptv "boot: preserved existing IPTV network/firewall configuration"
++		exit 0
++	fi
++fi
++
+ config_load network
+ BR_LAN_SECTION=""
+ OLD_LAN_PORT=""
+diff --git a/luci-app-pon/htdocs/luci-static/resources/view/pon/config.js b/luci-app-pon/htdocs/luci-static/resources/view/pon/config.js
+index 70e497f..d899a2f 100644
+--- a/luci-app-pon/htdocs/luci-static/resources/view/pon/config.js
++++ b/luci-app-pon/htdocs/luci-static/resources/view/pon/config.js
+@@ -150,6 +150,14 @@ return view.extend({
+ 		o.depends('mode', 'xgpon');
+ 		o.depends('mode', 'xgspon');
+ 
++		o = s.option(form.ListValue, 'multicast_gem_rx',
++			_('Multicast GEM RX Gate'),
++			_('Hardware RX gate for shared XG-PON multicast GEMs (e.g. IPTV GEM 4095). Default "auto" blocks idle neighbor multicast flooding until local subscription; enabling luci-app-iptv automatically opens it for bridged STBs.'));
++		o.value('auto', _('Auto (open on local multicast subscription)'));
++		o.value('on', _('On (always receive, STB bridge compatible)'));
++		o.value('off', _('Off (block shared multicast GEMs)'));
++		o.default = 'auto';
++
+ 		o = s.option(form.Value, 'registration_id', _('Registration-ID'));
+ 		o.password = true;
+ 		o.rmempty = true;

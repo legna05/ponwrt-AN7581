@@ -1,18 +1,18 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: PonWrt Maintainer <noreply@ponwrt.local>
-Date: Thu, 3 Dec 2026 18:15:00 +0800
+From fea42d6d43af5de34962d5dec8d81d747eecbf16 Mon Sep 17 00:00:00 2001
+From: PonWrt <ponwrt@local>
+Date: Mon, 21 Dec 2026 10:14:17 +0000
 Subject: [PATCH] firewall4: exclude L3 TUN devices from flowtable
 
-Exclude L3 TUN interfaces (sysfs ARP type 65534 / ARPHRD_NONE such as
-tailscale0) from fw4 flowtable offload device resolution so hardware
-offloading does not register unsupported virtual TUN devices.
 
+diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
+index 2d2f2e7..16f06c0 100644
 --- a/root/usr/share/ucode/fw4.uc
 +++ b/root/usr/share/ucode/fw4.uc
-@@ -524,6 +524,17 @@ function nft_try_fullcone() {
+@@ -563,6 +563,18 @@ function nft_try_fullcone() {
  	return ok;
  }
  
++
 +function is_l3_tun_device(dev) {
 +	let fd = fs.open(`/sys/class/net/${dev}/type`, "r");
 +	if (!fd)
@@ -27,25 +27,15 @@ offloading does not register unsupported virtual TUN devices.
  function nft_try_masq_fullcone() {
  	let nft_test =
  		'add table inet fw4-masq-fullcone-test; ' +
-@@ -575,8 +586,11 @@ return {
- 		if (!devices)
- 			return null;
+@@ -626,7 +638,7 @@ return {
+ 						? resolve_lower_devices(devstatus, device.device, use_prefix)
+ 						: use_prefix ? [ device.device ] : []));
  
 -		devices = sort(uniq(devices));
 +		devices = filter(sort(uniq(devices)), dev => !is_l3_tun_device(dev));
  
-+		if (!length(devices))
-+			return null;
-+
- 		if (!nft_try_hw_offload(devices)) {
- 			this.warn('Hardware flow offloading unavailable, falling back to software offloading');
- 			this.state.defaults.flow_offloading_hw = false;
-@@ -598,7 +612,7 @@ return {
- 
- 			for (let zone in this.zones())
- 				for (let device in zone.related_physdevs)
--					if (fs.access(`/sys/class/net/${device}`))
-+					if (fs.access(`/sys/class/net/${device}`) && !is_l3_tun_device(device))
- 						push(devices, device);
- 
- 			devices = sort(uniq(devices));
+ 		// the same devices serve a hardware flowtable: the software path
+ 		// takes the flows the hardware does not
+-- 
+2.39.5
+

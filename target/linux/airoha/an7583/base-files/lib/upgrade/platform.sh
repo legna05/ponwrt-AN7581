@@ -4,7 +4,7 @@ REQUIRE_IMAGE_METADATA=1
 
 airoha_require_ubi_layout()
 {
-	local ubidev volume volume_id fip_volume
+	local ubidev volume fip_volume
 
 	ubidev="$(nand_find_ubi ubi)"
 	[ -n "$ubidev" ] || {
@@ -13,10 +13,7 @@ airoha_require_ubi_layout()
 	}
 
 	for volume in fip ubootenv ubootenv2 "$@"; do
-		# nand_find_volume can return success without finding a volume.
-		# Require the resolved name before allowing any flash writes.
-		if ! volume_id="$(nand_find_volume "$ubidev" "$volume")" ||
-		   [ -z "$volume_id" ]; then
+		if [ -z "$(nand_find_volume "$ubidev" "$volume")" ]; then
 			echo "UBI base volume $volume is missing; repair the layout from U-Boot recovery."
 			return 1
 		fi
@@ -40,6 +37,8 @@ platform_check_image() {
 	local board=$(board_name)
 
 	case "$board" in
+	fiberhome,hg5380a-ubi|\
+	fiberhome,hg5580a-ubi|\
 	nokia,xg-040g-mf-ubi)
 		fit_check_image "$1"
 		return $?
@@ -57,6 +56,8 @@ platform_do_upgrade() {
 	local board=$(board_name)
 
 	case "$board" in
+	fiberhome,hg5380a-ubi|\
+	fiberhome,hg5580a-ubi|\
 	nokia,xg-040g-mf-ubi)
 		airoha_require_ubi_layout bosa ri && fit_do_upgrade "$1"
 		;;

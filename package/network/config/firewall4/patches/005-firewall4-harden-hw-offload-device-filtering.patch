@@ -1,61 +1,23 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: PonWrt Maintainer <noreply@ponwrt.local>
-Date: Wed, 16 Dec 2026 15:00:00 +0800
-Subject: [PATCH] firewall4: harden hw flowtable device resolution and fallback filtering
+From 46e981964583541df9b916d5408982d520e230b6 Mon Sep 17 00:00:00 2001
+From: PonWrt <ponwrt@local>
+Date: Mon, 21 Dec 2026 10:14:17 +0000
+Subject: [PATCH] firewall4: harden hw offload device filtering with per-device
+ fallback
 
-1. Fallback to sysfs (/sys/class/net/<dev>/bridge and uevent DEVTYPE) in
-   resolve_lower_devices() when ubus devstatus lacks devtype during link
-   transitions, ensuring VLAN and bridge interfaces always resolve down
-   to their physical lower devices.
-2. Restrict hardware flowtable devices to Ethernet (ARPHRD_ETHER=1) and
-   PPP (ARPHRD_PPP=512) while excluding virtual interfaces (dae*, veth*,
-   dummy*, ifb*, docker*, vxlan*) and non-Ethernet/PPP tunnels (6in4,
-   ds-lite, sit, gre, loopback, L3 TUN, transient vanished devices).
-3. If the aggregate nft_try_hw_offload(devices) probe fails, test devices
-   individually and drop only offending devices instead of silently
-   downgrading the entire flowtable to software offloading.
 
----
+diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
+index 90df342..f25a41e 100644
 --- a/root/usr/share/ucode/fw4.uc
 +++ b/root/usr/share/ucode/fw4.uc
-@@ -439,12 +439,31 @@
- 	return fields;
- }
- 
-+function sysfs_devtype(devname) {
-+	if (fs.access(`/sys/class/net/${devname}/bridge`))
-+		return 'bridge';
-+
-+	let fd = fs.open(`/sys/class/net/${devname}/uevent`, "r");
-+	if (!fd)
-+		return null;
-+
-+	for (let line = fd.read("line"); length(line); line = fd.read("line")) {
-+		if (index(line, "DEVTYPE=") === 0) {
-+			fd.close();
-+			return trim(substr(line, 8));
-+		}
-+	}
-+
-+	fd.close();
-+	return null;
-+}
-+
- function resolve_lower_devices(devstatus, devname) {
- 	let dir = fs.opendir(`/sys/class/net/${devname}`);
- 	let devs = [];
- 
- 	if (dir) {
--		switch (devstatus[devname]?.devtype) {
-+		switch (devstatus[devname]?.devtype || sysfs_devtype(devname)) {
- 		case 'vlan':
- 		case 'bridge':
- 			let e;
-@@ -535,6 +554,20 @@
+@@ -575,6 +575,24 @@ function is_l3_tun_device(dev) {
  	return (dev_type == "65534");
  }
  
++
 +function is_hw_offload_unsupported_device(dev) {
++	if (index(dev, "*") >= 0)
++		return false;
++
 +	if (match(dev, /^(dae|veth|dummy|ifb|docker|vxlan)/))
 +		return true;
 +
@@ -72,21 +34,19 @@ Subject: [PATCH] firewall4: harden hw flowtable device resolution and fallback f
  function nft_try_masq_fullcone() {
  	let nft_test =
  		'add table inet fw4-masq-fullcone-test; ' +
-@@ -586,16 +619,29 @@
- 		if (!devices)
- 			return null;
+@@ -638,14 +656,27 @@ return {
+ 						? resolve_lower_devices(devstatus, device.device, use_prefix)
+ 						: use_prefix ? [ device.device ] : []));
  
 -		devices = filter(sort(uniq(devices)), dev => !is_l3_tun_device(dev));
-+		devices = filter(sort(uniq(devices)), dev => !is_hw_offload_unsupported_device(dev));
++		devices = filter(sort(uniq(devices)), dev => this.default_option("flow_offloading_hw") ? !is_hw_offload_unsupported_device(dev) : !is_l3_tun_device(dev));
  
- 		if (!length(devices))
- 			return null;
- 
- 		if (!nft_try_hw_offload(devices)) {
+ 		// the same devices serve a hardware flowtable: the software path
+ 		// takes the flows the hardware does not
+ 		if (this.default_option("flow_offloading_hw") &&
+ 		    length(devices) && !nft_try_hw_offload(devices)) {
 -			this.warn('Hardware flow offloading unavailable, falling back to software offloading');
 -			this.state.defaults.flow_offloading_hw = false;
--
--			return null;
 +			let kept = [];
 +
 +			for (let dev in devices) {
@@ -96,14 +56,15 @@ Subject: [PATCH] firewall4: harden hw flowtable device resolution and fallback f
 +					this.warn(`Excluding unsupported device '${dev}' from hardware flowtable`);
 +			}
 +
-+			if (!length(kept) || !nft_try_hw_offload(kept)) {
++			if (length(kept) && nft_try_hw_offload(kept)) {
++				devices = kept;
++			} else {
 +				this.warn('Hardware flow offloading unavailable, falling back to software offloading');
 +				this.state.defaults.flow_offloading_hw = false;
-+
-+				return null;
 +			}
-+
-+			devices = kept;
  		}
  
  		return devices;
+-- 
+2.39.5
+

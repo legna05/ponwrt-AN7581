@@ -94,7 +94,7 @@ has_wlan_hw() {
     local bname="" p
     [ -r /tmp/sysinfo/board_name ] && read -r bname < /tmp/sysinfo/board_name 2>/dev/null || true
     case "$bname" in
-        fiberhome,hg5585f-*|znxt,zn515xg-d|h3c,hm2004-du|fiberhome,an4475-g2)
+        fiberhome,hg5385f-*|fiberhome,hg5585f-*|znxt,zn515xg-d|h3c,hm2004-du|fiberhome,an4475-g2)
             return 0
             ;;
     esac
@@ -103,12 +103,17 @@ has_wlan_hw() {
     done
     grep -qE 'mt7915|mt7996' /proc/interrupts 2>/dev/null
 }
-pin_irq "airoha_eth.0" 1
+for bank in 0 1 2 3; do
+    pin_irq "airoha_eth.$bank" 1
+done
 if has_wlan_hw; then
-    pin_irq "airoha_eth.4" 1
+    wan_cpu=1
 else
-    pin_irq "airoha_eth.4" 2
+    wan_cpu=2
 fi
+for bank in 4 5 6 7; do
+    pin_irq "airoha_eth.$bank" "$wan_cpu"
+done
 pin_irq "mt7915e" 0
 pin_irq "1fb64000.ethernet" 0
 pin_irq "airoha-xpon-phy" 0
@@ -128,7 +133,16 @@ done
 
 # 3. 加载统一 sysctl 并执行全部现存网卡参数调优
 sysctl -p /etc/sysctl.d/99-ponwrt-optimized.conf >/dev/null 2>&1 || true
-sysctl -w net.core.rps_sock_flow_entries=4096 >/dev/null 2>&1 || true
+# 按物理内存动态分档覆盖 Socket/TCP 缓冲（256MB->2MB, 512MB->4MB 保 IPTV & 防 Honk ZRAM 抖动, 1GB+->8MB）
+mem_kb=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || echo 460000)
+if [ "$mem_kb" -lt 358400 ]; then
+    buf_max=2097152; rmem_def=87380; backlog=2048
+elif [ "$mem_kb" -lt 786432 ]; then
+    buf_max=4194304; rmem_def=87380; backlog=4096
+else
+    buf_max=8388608; rmem_def=131072; backlog=8192
+fi
+sysctl -qw     "net.core.netdev_max_backlog=$backlog"     "net.core.rmem_max=$buf_max"     "net.core.wmem_max=$buf_max"     "net.ipv4.tcp_rmem=4096 $rmem_def $buf_max"     "net.ipv4.tcp_wmem=4096 16384 $buf_max"     "net.core.rps_sock_flow_entries=4096" 2>/dev/null || true
 for d in /sys/class/net/*; do
     tune_netdev "$(basename "$d")"
 done

@@ -1,0 +1,875 @@
+diff --git a/airoha-pon-daemons/src/src/omci/config.rs b/airoha-pon-daemons/src/src/omci/config.rs
+index 3452543..8f56711 100644
+--- a/airoha-pon-daemons/src/src/omci/config.rs
++++ b/airoha-pon-daemons/src/src/omci/config.rs
+@@ -43,6 +43,14 @@ impl IdentityConfig {
+         let mut config = Self::default();
+         config.omcc_version = match section.option("omcc_version") {
+             Some("0x86") => 0x86,
++            Some("0xa0") => 0xa0,
++            Some("0xa1") => 0xa1,
++            Some("0xa2") => 0xa2,
++            Some("0xa3") => 0xa3,
++            Some("0xb0") => 0xb0,
++            Some("0xb1") => 0xb1,
++            Some("0xb2") => 0xb2,
++            Some("0xb3") => 0xb3,
+             _ => 0xb0,
+         };
+         config.alcl_hgu = section.option("alcl_hgu") == Some("1");
+diff --git a/airoha-pon-daemons/src/src/omci/mib.rs b/airoha-pon-daemons/src/src/omci/mib.rs
+index 43037fb..5e1556f 100644
+--- a/airoha-pon-daemons/src/src/omci/mib.rs
++++ b/airoha-pon-daemons/src/src/omci/mib.rs
+@@ -21,20 +21,22 @@ use super::security;
+ #[allow(unused_imports)]
+ pub use super::schema::{
+     CLASS_ANI_G, CLASS_CARDHOLDER, CLASS_CIRCUIT_PACK, CLASS_CTC_LOID_AUTH,
+-    CLASS_CUC_ONU_CAPABILITY, CLASS_ENHANCED_SECURITY_CONTROL, CLASS_ETHERNET_FRAME_EXTENDED_PM,
++    CLASS_CUC_ONU_CAPABILITY, CLASS_DOT1X_PM_HISTORY_DATA, CLASS_ENHANCED_SECURITY_CONTROL,
++    CLASS_ETHERNET_FRAME_EXTENDED_PM, CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT,
+     CLASS_ETHERNET_PM_HISTORY_DATA, CLASS_ETHERNET_PM_HISTORY_DATA_2,
+     CLASS_ETHERNET_PM_HISTORY_DATA_3, CLASS_EXTENDED_VLAN_TAGGING, CLASS_FEC_PM_HISTORY_DATA,
+     CLASS_GAL_ETHERNET_PROFILE, CLASS_GEM_INTERWORKING_TP, CLASS_GEM_PORT_NETWORK_CTP,
+-    CLASS_GEM_PORT_PM_HISTORY_DATA, CLASS_IEEE_8021P_MAPPER, CLASS_MAC_BRIDGE_PORT_CONFIG_DATA,
+-    CLASS_MAC_BRIDGE_PORT_FILTER_PREASSIGN_DATA, CLASS_MAC_BRIDGE_PORT_PM_HISTORY_DATA,
+-    CLASS_MAC_BRIDGE_SERVICE_PROFILE, CLASS_MULTICAST_GEM_INTERWORKING_TP,
+-    CLASS_MULTICAST_OPERATIONS_PROFILE, CLASS_MULTICAST_SUBSCRIBER_CONFIG,
+-    CLASS_MULTICAST_SUBSCRIBER_MONITOR, CLASS_OLT_G, CLASS_OMCI, CLASS_ONU2_G,
+-    CLASS_ONU_CAPABILITY, CLASS_ONU_DATA, CLASS_ONU_G, CLASS_ONU_POWER_SHEDDING,
+-    CLASS_PPTP_ETHERNET_UNI, CLASS_PRIORITY_QUEUE,
++    CLASS_GEM_PORT_PM_HISTORY_DATA, CLASS_IEEE_8021P_MAPPER, CLASS_MAC_BRIDGE_PM_HISTORY_DATA,
++    CLASS_MAC_BRIDGE_PORT_CONFIG_DATA, CLASS_MAC_BRIDGE_PORT_FILTER_PREASSIGN_DATA,
++    CLASS_MAC_BRIDGE_PORT_PM_HISTORY_DATA, CLASS_MAC_BRIDGE_SERVICE_PROFILE,
++    CLASS_MULTICAST_GEM_INTERWORKING_TP, CLASS_MULTICAST_OPERATIONS_PROFILE,
++    CLASS_MULTICAST_SUBSCRIBER_CONFIG, CLASS_MULTICAST_SUBSCRIBER_MONITOR, CLASS_OLT_G,
++    CLASS_OMCI, CLASS_ONU2_G, CLASS_ONU_CAPABILITY, CLASS_ONU_DATA, CLASS_ONU_G,
++    CLASS_ONU_POWER_SHEDDING, CLASS_PPTP_ETHERNET_UNI, CLASS_PRIORITY_QUEUE,
+     CLASS_SOFTWARE_IMAGE, CLASS_TCONT, CLASS_THRESHOLD_DATA_1, CLASS_THRESHOLD_DATA_2,
+     CLASS_TRAFFIC_DESCRIPTOR, CLASS_TRAFFIC_SCHEDULER, CLASS_UNI_G, CLASS_VEIP, CLASS_VENDOR_247,
+-    CLASS_VENDOR_351, CLASS_VENDOR_65330, CLASS_VENDOR_65346, CLASS_VLAN_TAGGING_FILTER,
++    CLASS_VENDOR_350, CLASS_VENDOR_351, CLASS_VENDOR_373, CLASS_VENDOR_65330, CLASS_VENDOR_65346,
++    CLASS_VLAN_TAGGING_FILTER,
+ };
+ 
+ const TCONT_COUNT: u16 = 16;
+@@ -200,12 +202,14 @@ fn omci_capability_entity(enhanced_security: bool) -> ManagedEntity {
+     let mut entity = entity_from_definition(CLASS_OMCI, None).expect("OMCI schema is registered");
+     let class_table = entity.attributes.get_mut(&1).expect("OMCI class table");
+     /*
+-     * Class 351 lies in the vendor-specific range 350..399. Huawei OLTs create it without
+-     * checking this table; advertising it could invite another vendor's layout.
++     * Classes 350, 351, and 373 lie in the vendor-specific range 350..399. Huawei OLTs access them
++     * without checking this table; advertising them could invite another vendor's layout.
+      */
+     for definition in schema::MANAGED_ENTITIES.iter().filter(|definition| {
+         (enhanced_security || definition.class_id != CLASS_ENHANCED_SECURITY_CONTROL)
++            && definition.class_id != CLASS_VENDOR_350
+             && definition.class_id != CLASS_VENDOR_351
++            && definition.class_id != CLASS_VENDOR_373
+     }) {
+         let row = definition.class_id.to_be_bytes().to_vec();
+         class_table.table_rows.insert(row.clone(), row);
+@@ -398,6 +402,19 @@ impl Mib {
+             .read_write(4, vec![0]);
+         mib.insert(CLASS_CTC_LOID_AUTH, 0, ctc_auth);
+ 
++        mib.insert(
++            CLASS_VENDOR_350,
++            0,
++            entity_from_definition(CLASS_VENDOR_350, None)
++                .expect("Vendor class 350 schema is registered"),
++        );
++        mib.insert(
++            CLASS_VENDOR_373,
++            0,
++            entity_from_definition(CLASS_VENDOR_373, None)
++                .expect("Vendor class 373 schema is registered"),
++        );
++
+         if !identity.disable_enhanced_security {
+             /* Class 332 negotiates cryptographic capabilities and key length for each O5 epoch. */
+             mib.insert(
+@@ -1429,6 +1446,14 @@ impl Mib {
+         if !snapshot.data_paths.iter().any(|path| !path.multicast) {
+             snapshot.data_paths.extend(mapper_paths.into_values());
+         }
++        if !snapshot.data_paths.iter().any(|path| !path.multicast) && unicast_by_entity.len() == 1 {
++            if let Some(mut path) = unicast_by_entity.into_values().next() {
++                if path.pbit_mask == 0 {
++                    path.pbit_mask = u8::MAX;
++                }
++                snapshot.data_paths.push(path);
++            }
++        }
+         /*
+          * Class 281 activates its downstream GEM at creation time. Existing bridge
+          * paths preserve concrete VIDs; DATA_PATH_VLAN_ANY represents GEM-wide delivery.
+@@ -1660,6 +1685,10 @@ fn collect_multicast_acl_vlan_id(row: &[u8], output: &mut BTreeSet<u16>) {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use crate::omci::schema::{
++        CLASS_ENHANCED_FEC_PM_HISTORY_DATA, CLASS_GEM_PORT_CTP_PM_HISTORY_DATA,
++        CLASS_XGPON_DS_MGMT_PM_HISTORY_DATA, CLASS_XGPON_TC_PM_HISTORY_DATA,
++    };
+ 
+     fn empty_mib() -> Mib {
+         Mib {
+@@ -1823,15 +1852,35 @@ mod tests {
+         threshold[1] = 0x04;
+ 
+         let class_rows = &mib.entities[&(CLASS_OMCI, 0)].attributes[&1].table_rows;
++        assert!(class_rows.contains_key(&CLASS_MAC_BRIDGE_PM_HISTORY_DATA.to_be_bytes().to_vec()));
+         assert!(
+             class_rows.contains_key(&CLASS_MAC_BRIDGE_PORT_PM_HISTORY_DATA.to_be_bytes().to_vec())
+         );
++        assert!(class_rows.contains_key(&CLASS_DOT1X_PM_HISTORY_DATA.to_be_bytes().to_vec()));
+         assert!(class_rows.contains_key(&CLASS_ETHERNET_FRAME_EXTENDED_PM.to_be_bytes().to_vec()));
++        assert!(
++            class_rows.contains_key(&CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT.to_be_bytes().to_vec())
++        );
++        assert!(class_rows.contains_key(&CLASS_GEM_PORT_CTP_PM_HISTORY_DATA.to_be_bytes().to_vec()));
++        assert!(class_rows.contains_key(&CLASS_XGPON_TC_PM_HISTORY_DATA.to_be_bytes().to_vec()));
++        assert!(
++            class_rows.contains_key(&CLASS_XGPON_DS_MGMT_PM_HISTORY_DATA.to_be_bytes().to_vec())
++        );
++        assert!(class_rows.contains_key(&CLASS_ENHANCED_FEC_PM_HISTORY_DATA.to_be_bytes().to_vec()));
++        assert!(!class_rows.contains_key(&CLASS_VENDOR_350.to_be_bytes().to_vec()));
+         assert!(!class_rows.contains_key(&CLASS_VENDOR_351.to_be_bytes().to_vec()));
++        assert!(!class_rows.contains_key(&CLASS_VENDOR_373.to_be_bytes().to_vec()));
+ 
+         for (class_id, payload) in [
++            (CLASS_MAC_BRIDGE_PM_HISTORY_DATA, &threshold),
+             (CLASS_ETHERNET_FRAME_EXTENDED_PM, &control_block),
++            (CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT, &control_block),
+             (CLASS_MAC_BRIDGE_PORT_PM_HISTORY_DATA, &threshold),
++            (CLASS_DOT1X_PM_HISTORY_DATA, &threshold),
++            (CLASS_GEM_PORT_CTP_PM_HISTORY_DATA, &threshold),
++            (CLASS_XGPON_TC_PM_HISTORY_DATA, &threshold),
++            (CLASS_XGPON_DS_MGMT_PM_HISTORY_DATA, &threshold),
++            (CLASS_ENHANCED_FEC_PM_HISTORY_DATA, &threshold),
+             (CLASS_VENDOR_351, &threshold),
+         ] {
+             let create = Request {
+@@ -1865,6 +1914,14 @@ mod tests {
+             .expect("extended PM schema is registered");
+         assert_eq!(entity.attributes[&2].value, control_block[..16]);
+         assert!(!entity.attributes[&16].upload);
++
++        let entity_64 =
++            entity_from_definition(CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT, Some(&control_block))
++                .expect("extended 64-bit PM schema is registered");
++        assert_eq!(entity_64.attributes[&2].value, control_block[..16]);
++        assert_eq!(entity_64.attributes[&3].value, vec![0; 8]);
++        assert_eq!(entity_64.attributes[&16].value, vec![0; 8]);
++        assert!(!entity_64.attributes[&16].upload);
+     }
+ 
+     #[test]
+@@ -2220,4 +2277,292 @@ mod tests {
+             assert_eq!(entity.attributes[&4].value, vec![2]);
+         }
+     }
++
++    #[test]
++    fn extended_omci_creates_traffic_descriptor_gem_ctp_and_pm_mes() {
++        let mut mib = Mib::from_identity(&IdentityConfig::default());
++
++        /* 8-byte (CIR + PIR only, as sent by Huawei OLT) and 19-byte Create Class 280. */
++        let huawei_td_payload: [u8; 8] = [0x12, 0x8a, 0x18, 0x00, 0x12, 0x8a, 0x18, 0x00];
++        let td8_create = Request {
++            encoding: super::super::protocol::Encoding::Extended,
++            tci: 9,
++            message_type: 0x44,
++            action: ACTION_CREATE,
++            class_id: CLASS_TRAFFIC_DESCRIPTOR,
++            entity_id: 1,
++            attribute_mask: 0,
++            payload: &huawei_td_payload,
++            content: &huawei_td_payload,
++        };
++        assert_eq!(mib.dispatch(&td8_create).result(), Some(RESULT_SUCCESS));
++
++        let mut td_payload = [0u8; 19];
++        td_payload[0..4].copy_from_slice(&100_000u32.to_be_bytes());
++        td_payload[4..8].copy_from_slice(&1_000_000u32.to_be_bytes());
++        let td_create = Request {
++            encoding: super::super::protocol::Encoding::Extended,
++            tci: 10,
++            message_type: 0x44,
++            action: ACTION_CREATE,
++            class_id: CLASS_TRAFFIC_DESCRIPTOR,
++            entity_id: 2,
++            attribute_mask: 0,
++            payload: &td_payload,
++            content: &td_payload,
++        };
++        assert_eq!(mib.dispatch(&td_create).result(), Some(RESULT_SUCCESS));
++
++        /* 11-byte and 13-byte Create Class 268 (omitting optional trailing attributes). */
++        for (idx, payload_len) in [(1u16, 11usize), (2u16, 13usize)] {
++            let mut gem_payload = vec![0u8; payload_len];
++            gem_payload[0..2].copy_from_slice(&(100 + idx).to_be_bytes());
++            gem_payload[2..4].copy_from_slice(&0x8000u16.to_be_bytes());
++            gem_payload[4] = 3;
++            let gem_create = Request {
++                encoding: super::super::protocol::Encoding::Extended,
++                tci: 10 + idx,
++                message_type: 0x44,
++                action: ACTION_CREATE,
++                class_id: CLASS_GEM_PORT_NETWORK_CTP,
++                entity_id: idx,
++                attribute_mask: 0,
++                payload: &gem_payload,
++                content: &gem_payload,
++            };
++            assert_eq!(mib.dispatch(&gem_create).result(), Some(RESULT_SUCCESS));
++        }
++
++        /* Extended OMCI Creates observed on Huawei XG-PON OLT: Classes 51, 292, 341, 425. */
++        let threshold_ptr = 0x0001u16.to_be_bytes();
++        for class_id in [
++            CLASS_MAC_BRIDGE_PM_HISTORY_DATA,
++            CLASS_DOT1X_PM_HISTORY_DATA,
++            CLASS_GEM_PORT_CTP_PM_HISTORY_DATA,
++        ] {
++            let pm_create = Request {
++                encoding: super::super::protocol::Encoding::Extended,
++                tci: 20,
++                message_type: 0x44,
++                action: ACTION_CREATE,
++                class_id,
++                entity_id: 1,
++                attribute_mask: 0,
++                payload: &threshold_ptr,
++                content: &threshold_ptr,
++            };
++            assert_eq!(mib.dispatch(&pm_create).result(), Some(RESULT_SUCCESS));
++        }
++
++        let control_block = [0u8; 16];
++        let pm64_create = Request {
++            encoding: super::super::protocol::Encoding::Extended,
++            tci: 21,
++            message_type: 0x44,
++            action: ACTION_CREATE,
++            class_id: CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT,
++            entity_id: 1,
++            attribute_mask: 0,
++            payload: &control_block,
++            content: &control_block,
++        };
++        assert_eq!(mib.dispatch(&pm64_create).result(), Some(RESULT_SUCCESS));
++        let pm64_get = Request {
++            encoding: super::super::protocol::Encoding::Extended,
++            tci: 22,
++            message_type: 0x49,
++            action: ACTION_GET,
++            class_id: CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT,
++            entity_id: 1,
++            attribute_mask: 0x2000,
++            payload: &[],
++            content: &[],
++        };
++        assert_eq!(mib.dispatch(&pm64_get).result(), Some(RESULT_SUCCESS));
++    }
++
++    #[test]
++    fn huawei_me_350_image_mode_supports_get_and_set() {
++        let mut mib = Mib::from_identity(&IdentityConfig::default());
++        assert!(mib.entities.contains_key(&(CLASS_VENDOR_350, 0)));
++
++        let class_rows = &mib.entities[&(CLASS_OMCI, 0)].attributes[&1].table_rows;
++        assert!(!class_rows.contains_key(&CLASS_VENDOR_350.to_be_bytes().to_vec()));
++
++        let upload = Request {
++            encoding: super::super::protocol::Encoding::Baseline,
++            tci: 1,
++            message_type: 0x4d,
++            action: ACTION_MIB_UPLOAD,
++            class_id: CLASS_ONU_DATA,
++            entity_id: 0,
++            attribute_mask: 0,
++            payload: &[],
++            content: &[],
++        };
++        assert_eq!(mib.dispatch(&upload).result(), None);
++        assert!(mib
++            .upload_snapshot
++            .iter()
++            .all(|record| record.class_id != CLASS_VENDOR_350));
++
++        let get_attr7 = Request {
++            encoding: super::super::protocol::Encoding::Baseline,
++            tci: 2,
++            message_type: 0x49,
++            action: ACTION_GET,
++            class_id: CLASS_VENDOR_350,
++            entity_id: 0,
++            attribute_mask: 0x0200,
++            payload: &[],
++            content: &[],
++        };
++        assert_eq!(mib.dispatch(&get_attr7).result(), Some(RESULT_SUCCESS));
++        assert_eq!(mib.entities[&(CLASS_VENDOR_350, 0)].attributes[&7].value, vec![0]);
++
++        let set_ro = Request {
++            encoding: super::super::protocol::Encoding::Baseline,
++            tci: 3,
++            message_type: 0x48,
++            action: ACTION_SET,
++            class_id: CLASS_VENDOR_350,
++            entity_id: 0,
++            attribute_mask: 0x0200,
++            payload: &[1],
++            content: &[1],
++        };
++        assert_eq!(mib.dispatch(&set_ro).result(), Some(RESULT_ATTRIBUTE_FAILED));
++
++        let set_rw_payload = [1u8, 0xde, 0xad, 0xbe, 0xef];
++        let set_rw = Request {
++            encoding: super::super::protocol::Encoding::Baseline,
++            tci: 4,
++            message_type: 0x48,
++            action: ACTION_SET,
++            class_id: CLASS_VENDOR_350,
++            entity_id: 0,
++            attribute_mask: 0x8400,
++            payload: &set_rw_payload,
++            content: &set_rw_payload,
++        };
++        assert_eq!(mib.dispatch(&set_rw).result(), Some(RESULT_SUCCESS));
++        assert_eq!(
++            mib.entities[&(CLASS_VENDOR_350, 0)].attributes[&1].value,
++            vec![1]
++        );
++        assert_eq!(
++            mib.entities[&(CLASS_VENDOR_350, 0)].attributes[&6].value,
++            vec![0xde, 0xad, 0xbe, 0xef]
++        );
++
++        let reset = Request {
++            encoding: super::super::protocol::Encoding::Baseline,
++            tci: 6,
++            message_type: 0x4f,
++            action: ACTION_MIB_RESET,
++            class_id: CLASS_ONU_DATA,
++            entity_id: 0,
++            attribute_mask: 0,
++            payload: &[],
++            content: &[],
++        };
++        assert_eq!(mib.dispatch(&reset).result(), Some(RESULT_SUCCESS));
++        assert_eq!(
++            mib.entities[&(CLASS_VENDOR_350, 0)].attributes[&1].value,
++            vec![0]
++        );
++        assert_eq!(
++            mib.entities[&(CLASS_VENDOR_350, 0)].attributes[&6].value,
++            vec![0; 4]
++        );
++    }
++
++    #[test]
++    fn huawei_me_373_extended_ont2_ability_supports_get() {
++        let mut mib = Mib::from_identity(&IdentityConfig::default());
++        assert!(mib.entities.contains_key(&(CLASS_VENDOR_373, 0)));
++
++        let class_rows = &mib.entities[&(CLASS_OMCI, 0)].attributes[&1].table_rows;
++        assert!(!class_rows.contains_key(&CLASS_VENDOR_373.to_be_bytes().to_vec()));
++
++        let upload = Request {
++            encoding: super::super::protocol::Encoding::Baseline,
++            tci: 1,
++            message_type: 0x4d,
++            action: ACTION_MIB_UPLOAD,
++            class_id: CLASS_ONU_DATA,
++            entity_id: 0,
++            attribute_mask: 0,
++            payload: &[],
++            content: &[],
++        };
++        assert_eq!(mib.dispatch(&upload).result(), None);
++        assert!(mib
++            .upload_snapshot
++            .iter()
++            .all(|record| record.class_id != CLASS_VENDOR_373));
++
++        /* Huawei XG-PON OLT probes ME 373 attr 14 via mask 0x0004. */
++        let get_attr14 = Request {
++            encoding: super::super::protocol::Encoding::Extended,
++            tci: 2,
++            message_type: 0x49,
++            action: ACTION_GET,
++            class_id: CLASS_VENDOR_373,
++            entity_id: 0,
++            attribute_mask: 0x0004,
++            payload: &[],
++            content: &[],
++        };
++        assert_eq!(mib.dispatch(&get_attr14).result(), Some(RESULT_SUCCESS));
++        assert_eq!(
++            mib.entities[&(CLASS_VENDOR_373, 0)].attributes[&14].value,
++            vec![0, 0]
++        );
++
++        let set_unsupported = Request {
++            encoding: super::super::protocol::Encoding::Extended,
++            tci: 3,
++            message_type: 0x48,
++            action: ACTION_SET,
++            class_id: CLASS_VENDOR_373,
++            entity_id: 0,
++            attribute_mask: 0x0004,
++            payload: &[0, 1],
++            content: &[0, 1],
++        };
++        assert_eq!(
++            mib.dispatch(&set_unsupported).result(),
++            Some(RESULT_COMMAND_NOT_SUPPORTED)
++        );
++    }
++
++    #[test]
++    fn single_unicast_gem_falls_back_without_bridge_or_mapper() {
++        let mut mib = empty_mib();
++        mib.insert(
++            CLASS_TCONT,
++            0x8000,
++            ManagedEntity::default().read_write(1, 0x0400u16.to_be_bytes().to_vec()),
++        );
++        mib.insert(
++            CLASS_GEM_PORT_NETWORK_CTP,
++            1,
++            ManagedEntity::default()
++                .read_write(1, 1024u16.to_be_bytes().to_vec())
++                .read_write(2, 0x8000u16.to_be_bytes().to_vec())
++                .read_write(3, vec![3]),
++        );
++
++        assert_eq!(
++            mib.provisioning_snapshot().data_paths,
++            vec![DataPathCandidate {
++                alloc_id: 0x0400,
++                gem_id: 1024,
++                vlan_id: DATA_PATH_VLAN_ANY,
++                pbit_mask: u8::MAX,
++                multicast: false,
++            }]
++        );
++    }
+ }
+diff --git a/airoha-pon-daemons/src/src/omci/schema.rs b/airoha-pon-daemons/src/src/omci/schema.rs
+index 1746471..24a5b8b 100644
+--- a/airoha-pon-daemons/src/src/omci/schema.rs
++++ b/airoha-pon-daemons/src/src/omci/schema.rs
+@@ -16,6 +16,7 @@ pub const CLASS_PPTP_ETHERNET_UNI: u16 = 11;
+ pub const CLASS_ETHERNET_PM_HISTORY_DATA: u16 = 24;
+ pub const CLASS_MAC_BRIDGE_SERVICE_PROFILE: u16 = 45;
+ pub const CLASS_MAC_BRIDGE_PORT_CONFIG_DATA: u16 = 47;
++pub const CLASS_MAC_BRIDGE_PM_HISTORY_DATA: u16 = 51;
+ pub const CLASS_MAC_BRIDGE_PORT_PM_HISTORY_DATA: u16 = 52;
+ pub const CLASS_MAC_BRIDGE_PORT_FILTER_PREASSIGN_DATA: u16 = 79;
+ pub const CLASS_VLAN_TAGGING_FILTER: u16 = 84;
+@@ -41,6 +42,7 @@ pub const CLASS_TRAFFIC_SCHEDULER: u16 = 278;
+ pub const CLASS_TRAFFIC_DESCRIPTOR: u16 = 280;
+ pub const CLASS_MULTICAST_GEM_INTERWORKING_TP: u16 = 281;
+ pub const CLASS_OMCI: u16 = 287;
++pub const CLASS_DOT1X_PM_HISTORY_DATA: u16 = 292;
+ pub const CLASS_ETHERNET_PM_HISTORY_DATA_3: u16 = 296;
+ pub const CLASS_MULTICAST_OPERATIONS_PROFILE: u16 = 309;
+ pub const CLASS_MULTICAST_SUBSCRIBER_CONFIG: u16 = 310;
+@@ -49,7 +51,14 @@ pub const CLASS_FEC_PM_HISTORY_DATA: u16 = 312;
+ pub const CLASS_VEIP: u16 = 329;
+ pub const CLASS_ENHANCED_SECURITY_CONTROL: u16 = 332;
+ pub const CLASS_ETHERNET_FRAME_EXTENDED_PM: u16 = 334;
++pub const CLASS_GEM_PORT_CTP_PM_HISTORY_DATA: u16 = 341;
++pub const CLASS_XGPON_TC_PM_HISTORY_DATA: u16 = 344;
++pub const CLASS_XGPON_DS_MGMT_PM_HISTORY_DATA: u16 = 345;
++pub const CLASS_VENDOR_350: u16 = 350;
+ pub const CLASS_VENDOR_351: u16 = 351;
++pub const CLASS_VENDOR_373: u16 = 373;
++pub const CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT: u16 = 425;
++pub const CLASS_ENHANCED_FEC_PM_HISTORY_DATA: u16 = 453;
+ pub const CLASS_VENDOR_65330: u16 = 0xff32;
+ pub const CLASS_VENDOR_65346: u16 = 0xff42;
+ pub const CLASS_CUC_ONU_CAPABILITY: u16 = 0xffb1;
+@@ -255,8 +264,8 @@ const MAC_BRIDGE_SERVICE_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write(6, 2).required(7),
+     AttributeDefinition::read_write(7, 2).required(9),
+     AttributeDefinition::read_write(8, 1).required(11),
+-    AttributeDefinition::read_write(9, 1).required(12),
+-    AttributeDefinition::read_write(10, 4).required(13),
++    AttributeDefinition::read_write(9, 1).optional(12),
++    AttributeDefinition::read_write(10, 4).optional(13),
+ ];
+ 
+ const MAC_BRIDGE_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
+@@ -264,15 +273,15 @@ const MAC_BRIDGE_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write(2, 1).required(2),
+     AttributeDefinition::read_write(3, 1).required(3),
+     AttributeDefinition::read_write(4, 2).required(4),
+-    AttributeDefinition::read_write(5, 2).required(6),
+-    AttributeDefinition::read_write(6, 2).required(8),
+-    AttributeDefinition::read_write(7, 1).required(10),
+-    AttributeDefinition::read_write(8, 1).required(11),
+-    AttributeDefinition::read_write(9, 1).required(12),
++    AttributeDefinition::read_write(5, 2).optional(6),
++    AttributeDefinition::read_write(6, 2).optional(8),
++    AttributeDefinition::read_write(7, 1).optional(10),
++    AttributeDefinition::read_write(8, 1).optional(11),
++    AttributeDefinition::read_write(9, 1).optional(12),
+     AttributeDefinition::read_only(10, 6),
+     AttributeDefinition::read_write(11, 2).with_default(UNUSED_U16),
+     AttributeDefinition::read_write(12, 2).with_default(UNUSED_U16),
+-    AttributeDefinition::read_write(13, 1).required(13),
++    AttributeDefinition::read_write(13, 1).optional(13),
+ ];
+ 
+ const FILTER_PREASSIGN_ATTRIBUTES: &[AttributeDefinition] = &[
+@@ -416,8 +425,8 @@ const GEM_INTERWORKING_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write(4, 2).required(5),
+     AttributeDefinition::read_only(5, 1),
+     AttributeDefinition::read_only(6, 1),
+-    AttributeDefinition::read_write(7, 2).required(7),
+-    AttributeDefinition::read_write(8, 1),
++    AttributeDefinition::read_write(7, 2).optional(7),
++    AttributeDefinition::read_write(8, 1).optional(9),
+ ];
+ 
+ const GEM_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
+@@ -429,8 +438,8 @@ const GEM_PORT_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(6, 1),
+     AttributeDefinition::read_write(7, 2).required(9),
+     AttributeDefinition::read_only(8, 1),
+-    AttributeDefinition::read_write(9, 2).required(11),
+-    AttributeDefinition::read_write(10, 1),
++    AttributeDefinition::read_write(9, 2).optional(11),
++    AttributeDefinition::read_write(10, 1).optional(13),
+ ];
+ 
+ const GAL_PROFILE_ATTRIBUTES: &[AttributeDefinition] =
+@@ -459,12 +468,12 @@ const TRAFFIC_SCHEDULER_ATTRIBUTES: &[AttributeDefinition] = &[
+ const TRAFFIC_DESCRIPTOR_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write(1, 4).required(0),
+     AttributeDefinition::read_write(2, 4).required(4),
+-    AttributeDefinition::read_write(3, 4).required(8),
+-    AttributeDefinition::read_write(4, 4).required(12),
+-    AttributeDefinition::read_write(5, 1).required(16),
+-    AttributeDefinition::read_write(6, 1).required(17),
+-    AttributeDefinition::read_write(7, 1).required(18),
+-    AttributeDefinition::read_only(8, 1).required(19),
++    AttributeDefinition::read_write(3, 4).optional(8),
++    AttributeDefinition::read_write(4, 4).optional(12),
++    AttributeDefinition::read_write(5, 1).optional(16),
++    AttributeDefinition::read_write(6, 1).optional(17),
++    AttributeDefinition::read_write(7, 1).optional(18),
++    AttributeDefinition::read_only(8, 1).optional(19),
+ ];
+ 
+ const MULTICAST_GEM_ATTRIBUTES: &[AttributeDefinition] = &[
+@@ -475,7 +484,7 @@ const MULTICAST_GEM_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(5, 1),
+     AttributeDefinition::read_only(6, 1),
+     AttributeDefinition::read_write(7, 2).required(7),
+-    AttributeDefinition::read_write(8, 1).required(9),
++    AttributeDefinition::read_write(8, 1).optional(9),
+     AttributeDefinition::read_write_table(9, 12),
+ ];
+ 
+@@ -494,21 +503,21 @@ const MULTICAST_OPERATIONS_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write_table(7, 24),
+     AttributeDefinition::read_write_table(8, 24),
+     AttributeDefinition::read_only_table(9, 1),
+-    AttributeDefinition::read_write(10, 1).required(10),
+-    AttributeDefinition::read_write(11, 4).required(11),
+-    AttributeDefinition::read_write(12, 4).required(15),
+-    AttributeDefinition::read_write(13, 4).required(19),
++    AttributeDefinition::read_write(10, 1).optional(10),
++    AttributeDefinition::read_write(11, 4).optional(11),
++    AttributeDefinition::read_write(12, 4).optional(15),
++    AttributeDefinition::read_write(13, 4).optional(19),
+     AttributeDefinition::read_write(14, 4),
+     AttributeDefinition::read_write(15, 1),
+-    AttributeDefinition::read_write(16, 3).required(23),
++    AttributeDefinition::read_write(16, 3).optional(23),
+ ];
+ 
+ const MULTICAST_SUBSCRIBER_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write(1, 1).required(0),
+     AttributeDefinition::read_write(2, 2).required(1),
+     AttributeDefinition::read_write(3, 2).required(3),
+-    AttributeDefinition::read_write(4, 4).required(5),
+-    AttributeDefinition::read_write(5, 1).required(9),
++    AttributeDefinition::read_write(4, 4).optional(5),
++    AttributeDefinition::read_write(5, 1).optional(9),
+ ];
+ 
+ const MULTICAST_MONITOR_ATTRIBUTES: &[AttributeDefinition] = &[
+@@ -607,6 +616,13 @@ const FEC_PM_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(7, 2).runtime_only(),
+ ];
+ 
++/* ITU-T G.988 §9.3.3 MAC bridge performance monitoring history data (ME 51). */
++const MAC_BRIDGE_PM_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 2).required(0),
++    AttributeDefinition::read_only(3, 4).runtime_only(),
++];
++
+ const MAC_BRIDGE_PORT_PM_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(1, 1),
+     AttributeDefinition::read_write(2, 2).required(0),
+@@ -617,6 +633,24 @@ const MAC_BRIDGE_PORT_PM_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(7, 4).runtime_only(),
+ ];
+ 
++/* ITU-T G.988 §9.3.26 Dot1X performance monitoring history data (ME 292). */
++const DOT1X_PM_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 2).required(0),
++    AttributeDefinition::read_only(3, 4).runtime_only(),
++    AttributeDefinition::read_only(4, 4).runtime_only(),
++    AttributeDefinition::read_only(5, 4).runtime_only(),
++    AttributeDefinition::read_only(6, 4).runtime_only(),
++    AttributeDefinition::read_only(7, 4).runtime_only(),
++    AttributeDefinition::read_only(8, 4).runtime_only(),
++    AttributeDefinition::read_only(9, 4).runtime_only(),
++    AttributeDefinition::read_only(10, 4).runtime_only(),
++    AttributeDefinition::read_only(11, 4).runtime_only(),
++    AttributeDefinition::read_only(12, 4).runtime_only(),
++    AttributeDefinition::read_only(13, 4).runtime_only(),
++    AttributeDefinition::read_only(14, 4).runtime_only(),
++];
++
+ /* Attribute 2 is the 16-byte control block: threshold data, parent ME, accumulation and direction controls. */
+ const ETHERNET_FRAME_EXTENDED_PM_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(1, 1),
+@@ -637,12 +671,135 @@ const ETHERNET_FRAME_EXTENDED_PM_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(16, 4).runtime_only(),
+ ];
+ 
++/* ITU-T G.988 §9.2.13 GEM port network CTP PM history data (ME 341). */
++const GEM_PORT_CTP_PM_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 2).required(0),
++    AttributeDefinition::read_only(3, 4).runtime_only(),
++    AttributeDefinition::read_only(4, 4).runtime_only(),
++    AttributeDefinition::read_only(5, 8).runtime_only(),
++    AttributeDefinition::read_only(6, 8).runtime_only(),
++    AttributeDefinition::read_only(7, 4).runtime_only(),
++];
++
++/* ITU-T G.988 §9.2.2 XG-PON TC performance monitoring history data (ME 344). */
++const XGPON_TC_PM_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 2).required(0),
++    AttributeDefinition::read_only(3, 4).runtime_only(),
++    AttributeDefinition::read_only(4, 4).runtime_only(),
++    AttributeDefinition::read_only(5, 4).runtime_only(),
++    AttributeDefinition::read_only(6, 4).runtime_only(),
++    AttributeDefinition::read_only(7, 4).runtime_only(),
++    AttributeDefinition::read_only(8, 4).runtime_only(),
++    AttributeDefinition::read_only(9, 4).runtime_only(),
++    AttributeDefinition::read_only(10, 4).runtime_only(),
++    AttributeDefinition::read_only(11, 8).runtime_only(),
++    AttributeDefinition::read_only(12, 8).runtime_only(),
++    AttributeDefinition::read_only(13, 4).runtime_only(),
++    AttributeDefinition::read_only(14, 4).runtime_only(),
++    AttributeDefinition::read_only(15, 4).runtime_only(),
++];
++
++/* ITU-T G.988 §9.2.3 XG-PON downstream management PM history data (ME 345). */
++const XGPON_DS_MGMT_PM_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 2).required(0),
++    AttributeDefinition::read_only(3, 4).runtime_only(),
++    AttributeDefinition::read_only(4, 4).runtime_only(),
++    AttributeDefinition::read_only(5, 4).runtime_only(),
++    AttributeDefinition::read_only(6, 4).runtime_only(),
++    AttributeDefinition::read_only(7, 4).runtime_only(),
++    AttributeDefinition::read_only(8, 4).runtime_only(),
++    AttributeDefinition::read_only(9, 4).runtime_only(),
++    AttributeDefinition::read_only(10, 4).runtime_only(),
++    AttributeDefinition::read_only(11, 4).runtime_only(),
++    AttributeDefinition::read_only(12, 4).runtime_only(),
++    AttributeDefinition::read_only(13, 4).runtime_only(),
++    AttributeDefinition::read_only(14, 4).runtime_only(),
++    AttributeDefinition::read_only(15, 4).runtime_only(),
++    AttributeDefinition::read_only(16, 4).runtime_only(),
++];
++
++/* Huawei OLTs query and configure vendor class 350 (ONT Image Mode) singleton 0 via GET/SET. */
++const VENDOR_350_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_write(1, 1).runtime_only(),
++    AttributeDefinition::read_only(2, 1).runtime_only(),
++    AttributeDefinition::read_write(3, 1).runtime_only(),
++    AttributeDefinition::read_write(4, 1).runtime_only(),
++    AttributeDefinition::read_only(5, 2).runtime_only(),
++    AttributeDefinition::read_write(6, 4).runtime_only(),
++    AttributeDefinition::read_only(7, 1).runtime_only(),
++    AttributeDefinition::read_write(8, 4).runtime_only(),
++    AttributeDefinition::read_write(9, 4).runtime_only(),
++    AttributeDefinition::read_only(10, 2).runtime_only(),
++    AttributeDefinition::read_only(11, 2).runtime_only(),
++    AttributeDefinition::read_only(12, 1).runtime_only(),
++    AttributeDefinition::read_only(13, 2).runtime_only(),
++    AttributeDefinition::read_only(14, 4).runtime_only(),
++    AttributeDefinition::read_write(15, 6).runtime_only(),
++    AttributeDefinition::read_only(16, 1).runtime_only(),
++];
++
+ /* Huawei OLTs create vendor class 351 like a PM ME whose only create field is the threshold data pointer; its counters are not public. */
+ const VENDOR_351_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_only(1, 1),
+     AttributeDefinition::read_write(2, 2).required(0),
+ ];
+ 
++/* Huawei OLTs query vendor class 373 (Extended ONT2 Ability) singleton 0 via GET.
++ * Attributes 1..13 follow omci_me_extend_ont2_ability.c; 14..16 cover newer XG-PON
++ * capability masks (e.g. mask 0x0004 = attribute 14) probed on Huawei MA5800 OLTs. */
++const VENDOR_373_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 2).runtime_only(),
++    AttributeDefinition::read_only(2, 2).runtime_only(),
++    AttributeDefinition::read_only(3, 2).runtime_only(),
++    AttributeDefinition::read_only(4, 2).runtime_only(),
++    AttributeDefinition::read_only(5, 2).runtime_only(),
++    AttributeDefinition::read_only(6, 2).runtime_only(),
++    AttributeDefinition::read_only(7, 2).runtime_only(),
++    AttributeDefinition::read_only(8, 2).runtime_only(),
++    AttributeDefinition::read_only(9, 2).runtime_only(),
++    AttributeDefinition::read_only(10, 4).runtime_only(),
++    AttributeDefinition::read_only(11, 4).runtime_only(),
++    AttributeDefinition::read_only(12, 2).runtime_only(),
++    AttributeDefinition::read_only(13, 2).runtime_only(),
++    AttributeDefinition::read_only(14, 2).runtime_only(),
++    AttributeDefinition::read_only(15, 2).runtime_only(),
++    AttributeDefinition::read_only(16, 2).runtime_only(),
++];
++
++/* ITU-T G.988 §9.3.34 Ethernet frame extended PM 64-Bit (ME 425). */
++const ETHERNET_FRAME_EXTENDED_PM_64BIT_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 16).required(0),
++    AttributeDefinition::read_only(3, 8).runtime_only(),
++    AttributeDefinition::read_only(4, 8).runtime_only(),
++    AttributeDefinition::read_only(5, 8).runtime_only(),
++    AttributeDefinition::read_only(6, 8).runtime_only(),
++    AttributeDefinition::read_only(7, 8).runtime_only(),
++    AttributeDefinition::read_only(8, 8).runtime_only(),
++    AttributeDefinition::read_only(9, 8).runtime_only(),
++    AttributeDefinition::read_only(10, 8).runtime_only(),
++    AttributeDefinition::read_only(11, 8).runtime_only(),
++    AttributeDefinition::read_only(12, 8).runtime_only(),
++    AttributeDefinition::read_only(13, 8).runtime_only(),
++    AttributeDefinition::read_only(14, 8).runtime_only(),
++    AttributeDefinition::read_only(15, 8).runtime_only(),
++    AttributeDefinition::read_only(16, 8).runtime_only(),
++];
++
++/* ITU-T G.988 §9.2.15 Enhanced FEC performance monitoring history data (ME 453). */
++const ENHANCED_FEC_PM_ATTRIBUTES: &[AttributeDefinition] = &[
++    AttributeDefinition::read_only(1, 1),
++    AttributeDefinition::read_write(2, 2).required(0),
++    AttributeDefinition::read_only(3, 8).runtime_only(),
++    AttributeDefinition::read_only(4, 8).runtime_only(),
++    AttributeDefinition::read_only(5, 8).runtime_only(),
++    AttributeDefinition::read_only(6, 8).runtime_only(),
++    AttributeDefinition::read_only(7, 2).runtime_only(),
++];
++
+ const VENDOR_65330_ATTRIBUTES: &[AttributeDefinition] = &[
+     AttributeDefinition::read_write(1, 1),
+     AttributeDefinition::read_write(2, 1),
+@@ -725,6 +882,13 @@ pub static MANAGED_ENTITIES: &[ManagedEntityDefinition] = &[
+         actions: ACTIONS_OLT_RW,
+         attributes: MAC_BRIDGE_PORT_ATTRIBUTES,
+     },
++    ManagedEntityDefinition {
++        class_id: CLASS_MAC_BRIDGE_PM_HISTORY_DATA,
++        name: "MAC bridge PM history data",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: MAC_BRIDGE_PM_ATTRIBUTES,
++    },
+     ManagedEntityDefinition {
+         class_id: CLASS_MAC_BRIDGE_PORT_PM_HISTORY_DATA,
+         name: "MAC bridge port PM history data",
+@@ -900,6 +1064,13 @@ pub static MANAGED_ENTITIES: &[ManagedEntityDefinition] = &[
+         actions: ACTIONS_GET | action_bit(ACTION_GET_NEXT),
+         attributes: OMCI_ATTRIBUTES,
+     },
++    ManagedEntityDefinition {
++        class_id: CLASS_DOT1X_PM_HISTORY_DATA,
++        name: "Dot1X PM history data",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: DOT1X_PM_ATTRIBUTES,
++    },
+     ManagedEntityDefinition {
+         class_id: CLASS_ETHERNET_PM_HISTORY_DATA_3,
+         name: "Ethernet PM history data 3",
+@@ -956,6 +1127,34 @@ pub static MANAGED_ENTITIES: &[ManagedEntityDefinition] = &[
+         actions: ACTIONS_PM,
+         attributes: ETHERNET_FRAME_EXTENDED_PM_ATTRIBUTES,
+     },
++    ManagedEntityDefinition {
++        class_id: CLASS_GEM_PORT_CTP_PM_HISTORY_DATA,
++        name: "GEM port network CTP PM history data",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: GEM_PORT_CTP_PM_ATTRIBUTES,
++    },
++    ManagedEntityDefinition {
++        class_id: CLASS_XGPON_TC_PM_HISTORY_DATA,
++        name: "XG-PON TC PM history data",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: XGPON_TC_PM_ATTRIBUTES,
++    },
++    ManagedEntityDefinition {
++        class_id: CLASS_XGPON_DS_MGMT_PM_HISTORY_DATA,
++        name: "XG-PON downstream management PM history data",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: XGPON_DS_MGMT_PM_ATTRIBUTES,
++    },
++    ManagedEntityDefinition {
++        class_id: CLASS_VENDOR_350,
++        name: "Vendor class 350",
++        origin: ManagedEntityOrigin::Onu,
++        actions: ACTIONS_ONU_RW,
++        attributes: VENDOR_350_ATTRIBUTES,
++    },
+     ManagedEntityDefinition {
+         class_id: CLASS_VENDOR_351,
+         name: "Vendor class 351",
+@@ -963,6 +1162,27 @@ pub static MANAGED_ENTITIES: &[ManagedEntityDefinition] = &[
+         actions: ACTIONS_PM,
+         attributes: VENDOR_351_ATTRIBUTES,
+     },
++    ManagedEntityDefinition {
++        class_id: CLASS_VENDOR_373,
++        name: "Vendor class 373",
++        origin: ManagedEntityOrigin::Onu,
++        actions: ACTIONS_GET,
++        attributes: VENDOR_373_ATTRIBUTES,
++    },
++    ManagedEntityDefinition {
++        class_id: CLASS_ETHERNET_FRAME_EXTENDED_PM_64BIT,
++        name: "Ethernet frame extended PM 64-Bit",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: ETHERNET_FRAME_EXTENDED_PM_64BIT_ATTRIBUTES,
++    },
++    ManagedEntityDefinition {
++        class_id: CLASS_ENHANCED_FEC_PM_HISTORY_DATA,
++        name: "Enhanced FEC PM history data",
++        origin: ManagedEntityOrigin::Olt,
++        actions: ACTIONS_PM,
++        attributes: ENHANCED_FEC_PM_ATTRIBUTES,
++    },
+     ManagedEntityDefinition {
+         class_id: CLASS_VENDOR_65330,
+         name: "Vendor class 65330",

@@ -1,51 +1,26 @@
-From 06034f0e46f63ccc99927db512f569584de76230 Mon Sep 17 00:00:00 2001
-From: Syrone Wong <wong.syrone@gmail.com>
-Date: Sat, 9 Apr 2022 13:24:19 +0800
-Subject: [PATCH] firewall4: add fullcone support
+From c27d9ab7a65caadc62daa3ca8f9966c663f4d281 Mon Sep 17 00:00:00 2001
+From: PonWrt <ponwrt@local>
+Date: Mon, 21 Dec 2026 10:14:17 +0000
+Subject: [PATCH] firewall4: add fullcone and bcm masquerade fullcone support
 
-fullcone is drop-in replacement of masq for non-udp traffic
-
-add runtime fullcone rule check, disable it globally if fullcone expr is
-invalid
-
-defaults.fullcone and defaults.fullcone6 are switches for IPv4 and IPv6
-respectively, most IPv6 traffic do NOT need this FullCone NAT functionality.
-
-Renew: ZiMing Mo <msylgj@immortalwrt.org>
----
- root/etc/config/firewall                      |  5 +
- root/usr/share/firewall4/templates/ruleset.uc | 20 +++-
- .../firewall4/templates/zone-fullcone.uc      |  4 +
- .../share/firewall4/templates/zone-masq.uc    |  2 +-
- root/usr/share/ucode/fw4.uc                   | 98 ++++++++++++++++++-
- 5 files changed, 122 insertions(+), 7 deletions(-)
- create mode 100644 root/usr/share/firewall4/templates/zone-fullcone.uc
 
 diff --git a/root/etc/config/firewall b/root/etc/config/firewall
-index 48b2440..a7f17f0 100644
+index bd2124f..bf634ae 100644
 --- a/root/etc/config/firewall
 +++ b/root/etc/config/firewall
-@@ -5,6 +5,10 @@ config defaults
+@@ -3,6 +3,10 @@ config defaults
+ 	option input		REJECT
+ 	option output		ACCEPT
  	option forward		REJECT
- # Uncomment this line to disable ipv6 rules
- #	option disable_ipv6	1
 +	option flow_offloading	1
 +	option flow_offloading_hw	1
-+	option fullcone		2
++	option fullcone		1
 +	option fullcone6	0
  
  config zone
  	option name		lan
-@@ -17,6 +21,7 @@ config zone
- 	option name		wan
- 	list   network		'wan'
- 	list   network		'wan6'
-+	list   network		'wan_6'
- 	option input		REJECT
- 	option output		ACCEPT
- 	option forward		DROP
 diff --git a/root/usr/share/firewall4/templates/ruleset.uc b/root/usr/share/firewall4/templates/ruleset.uc
-index f5be6be..52613ed 100644
+index f07f877..eee68d4 100644
 --- a/root/usr/share/firewall4/templates/ruleset.uc
 +++ b/root/usr/share/firewall4/templates/ruleset.uc
 @@ -333,6 +333,12 @@ table inet fw4 {
@@ -113,7 +88,7 @@ index c3e66d8..859a7c1 100644
 -masquerade comment "!fw4: Masquerade {{ fw4.nfproto(family, true) }} {{ zone.name }} traffic"
 +masquerade{% if (fullcone): %} fullcone{% endif %} comment "!fw4: Masquerade{% if (fullcone): %} (Fullcone){% endif %} {{ fw4.nfproto(family, true) }} {{ zone.name }} traffic"
 diff --git a/root/usr/share/ucode/fw4.uc b/root/usr/share/ucode/fw4.uc
-index c36f044..9b81d24 100644
+index f6f4228..2d2f2e7 100644
 --- a/root/usr/share/ucode/fw4.uc
 +++ b/root/usr/share/ucode/fw4.uc
 @@ -1,3 +1,5 @@
@@ -122,7 +97,7 @@ index c36f044..9b81d24 100644
  const fs = require("fs");
  const uci = require("uci");
  const ubus = require("ubus");
-@@ -503,6 +505,40 @@ function nft_try_hw_offload(devices) {
+@@ -542,6 +544,39 @@ function nft_try_hw_offload(devices) {
  	return (rc == 0);
  }
  
@@ -137,7 +112,7 @@ index c36f044..9b81d24 100644
 +			'type nat hook postrouting priority -100; policy accept; ' +
 +			'fullcone; ' +
 +		'}; ';
-+	let cmd = sprintf("/usr/sbin/nft -c '%s' 2>/dev/null", replace(nft_test, "'", "'\\'"));
++	let cmd = sprintf("/usr/sbin/nft -c '%s' 2>/dev/null", replace(nft_test, "'", "'\\''"));
 +	let ok = system(cmd) == 0;
 +	if (!ok) {
 +		warn("nft_try_fullcone: cmd "+ cmd + "\n");
@@ -152,18 +127,17 @@ index c36f044..9b81d24 100644
 +			'type nat hook postrouting priority -100; policy accept; ' +
 +			'meta nfproto ipv4 masquerade fullcone; ' +
 +		'}; ';
-+	let cmd = sprintf("/usr/sbin/nft -c '%s' 2>/dev/null", replace(nft_test, "'", "'\\'"));
++	let cmd = sprintf("/usr/sbin/nft -c '%s' 2>/dev/null", replace(nft_test, "'", "'\\''"));
 +	let ok = system(cmd) == 0;
 +	if (!ok) {
 +		warn("nft_try_masq_fullcone: cmd "+ cmd + "\n");
 +	}
 +	return ok;
 +}
-+
  
  return {
  	read_kernel_version: function() {
-@@ -911,6 +947,18 @@ return {
+@@ -980,6 +1015,18 @@ return {
  			warn(`[!] ${msg}\n`);
  	},
  
@@ -182,7 +156,7 @@ index c36f044..9b81d24 100644
  	get: function(sid, opt) {
  		return this.cursor.get("firewall", sid, opt);
  	},
-@@ -1094,6 +1142,21 @@ return {
+@@ -1163,6 +1210,21 @@ return {
  		}
  	},
  
@@ -204,7 +178,7 @@ index c36f044..9b81d24 100644
  	parse_policy: function(val) {
  		return this.parse_enum(val, [
  			"accept",
-@@ -1533,6 +1596,7 @@ return {
+@@ -1668,6 +1730,7 @@ return {
  			"dnat",
  			"snat",
  			"masquerade",
@@ -212,7 +186,7 @@ index c36f044..9b81d24 100644
  			"npt",
  			"accept",
  			"reject",
-@@ -2020,6 +2084,8 @@ return {
+@@ -2158,6 +2221,8 @@ return {
  		}
  
  		let defs = this.parse_options(data, {
@@ -221,43 +195,38 @@ index c36f044..9b81d24 100644
  			input: [ "policy", "drop" ],
  			output: [ "policy", "drop" ],
  			forward: [ "policy", "drop" ],
-@@ -2054,6 +2120,19 @@ return {
+@@ -2192,6 +2257,16 @@ return {
  
  		delete defs.syn_flood;
  
-+		if (defs.fullcone != 1 && defs.fullcone != 2)
-+			defs.fullcone = 0;
-+
 +		if (defs.fullcone == 1 && !nft_try_fullcone()) {
 +			delete defs.fullcone;
 +			warn("nft_try_fullcone failed, disable fullcone globally\n");
-+		}
-+
-+		if (defs.fullcone == 2 && !nft_try_masq_fullcone()) {
++		} else if (defs.fullcone == 2 && !nft_try_masq_fullcone()) {
 +			delete defs.fullcone;
-+			warn("nft_try_masq_fullcone failed, disable fullcone globally\n");
++			warn("nft_try_masq_fullcone failed, disable bcm fullcone globally\n");
++		} else if (defs.fullcone != 0 && defs.fullcone != 1 && defs.fullcone != 2) {
++			delete defs.fullcone;
 +		}
 +
  		this.state.defaults = defs;
  	},
  
-@@ -2299,10 +2378,25 @@ return {
- 		zone.related_subnets = related_subnets;
+@@ -2442,10 +2517,23 @@ return {
  		zone.related_physdevs = related_physdevs;
+ 		zone.related_l3devs = related_l3devs;
  
 -		if (zone.masq || zone.masq6)
 +		if (zone.masq) {
- 			zone.dflags.snat = true;
-+			if (this.state.defaults.fullcone == 1) {
++			zone.dflags.snat = true;
++			if (this.state.defaults.fullcone) {
 +				zone.dflags.dnat = true;
 +				this.myinfo_section(data, "IPv4 fullcone enabled for zone '" + zone.name + "'");
-+			} else if (this.state.defaults.fullcone == 2) {
-+				this.myinfo_section(data, "IPv4 brcm fullcone enabled for zone '" + zone.name + "'");
 +			}
 +		}
 +
 +		if (zone.masq6) {
-+			zone.dflags.snat = true;
+ 			zone.dflags.snat = true;
 +			if (this.state.defaults.fullcone6) {
 +				zone.dflags.dnat = true;
 +				this.myinfo_section(data, "IPv6 fullcone enabled for zone '" + zone.name + "'");
@@ -270,5 +239,5 @@ index c36f044..9b81d24 100644
  
  			for (let helper in (length(zone.helper) ? zone.helper : this.state.helpers)) {
 -- 
-2.56.0
+2.39.5
 
