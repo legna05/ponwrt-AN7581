@@ -203,7 +203,7 @@ diff --git a/drivers/net/ethernet/airoha/airoha_ppe.c b/drivers/net/ethernet/air
  					   ipv6 ? PPE_PKT_TYPE_IPV6_ROUTE_5T :
  					   PPE_PKT_TYPE_IPV4_HNAPT, &data,
 -					   IPPROTO_TCP, 0, &egress);
-+					   flow->key.protocol, 0, &egress);
++					   flow->key.protocol, 0, &egress, true);
  	if (err)
  		return err;
  	entry->ib1 &= ~AIROHA_FOE_IB1_BIND_TTL;
