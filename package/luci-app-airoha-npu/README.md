@@ -1,182 +1,138 @@
 # luci-app-airoha-npu
 
-Real-time monitoring and management dashboard for the Airoha AN7581 and AN7583 SoCs on OpenWrt. Covers NPU offload, CPU frequency, WiFi band health, Frame Engine internals, and PPE flow tables.
+面向 Airoha **AN7581（EN7581）/ AN7583** 平台的独立维护 LuCI 实时状态与硬件卸载驾驶舱。
 
-**[Download](https://github.com/rchen14b/luci-app-airoha-npu/releases/latest)**
+本仓库在早期开源实现基础上独立演进，不再跟随上游裁剪路线；通过 Device Tree 与 sysfs 自动发现板卡硬件拓扑，同时兼容**纯有线设备**（如 Nokia XG-040G-MD）与**带无线 / PON / 多网口设备**（如 FiberHome HG5585F-CT/CU、H3C HM2004-DU、ZN515XG-D 等）。
 
-![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
-![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10%2B-brightgreen.svg)
-![Version](https://img.shields.io/badge/version-1.0.1-orange.svg)
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-support-yellow?style=flat&logo=buy-me-a-coffee)](https://buymeacoffee.com/rchen14b)
+---
 
-## Screenshots
+## 核心特性
 
-### CPU Frequency & Overclock
-![CPU Frequency](screenshots/cpu-frequency.png)
+### 1. CPU 频率与直接 PLL 超频
+- 显示当前频率、PLL 实测频率、CPU 核心数与 SoC 温度（优先匹配 `cpu-die` 传感器）。
+- 支持切换调频策略（`governor`）与最低/最高频率（含 boost 频点），自动写入 `/etc/config/cpufreq` 并由 `/etc/init.d/airoha-npu` 开机恢复。
+- 支持 AN7581 / AN7583 分平台直接写 PLL 超频（默认 500–1600 MHz，超过 1400 MHz 二次确认）；写入前对 7 个时钟/PLL 寄存器做完整快照，任一步失败或回读异常立即回滚并恢复原 governor。超频值不落盘，重启自动恢复默认频率。
 
-### NPU & Offload Engine
-![NPU & Offload Engine](screenshots/npu-offload-engine.png)
+### 2. NPU 与保留内存状态
+- 自动识别 NPU 驱动设备、运行状态、核心数（`airoha-npu-wdt` 中断）与时钟频率。
+- 自动从 DTS `firmware-name` 识别 NPU 固件：支持标准 TLB 版本提取，也支持 MT7916 98K RX 固件（`airoha,npu-mt7916-rx`）显示文件名、大小与短 SHA-256。
+- 直接解析 `/proc/device-tree/reserved-memory` 获取 NPU 与 QDMA 保留内存及 QDMA 池档位（`2K / 4K / 8K / 16K`），不受 `dmesg` 环形缓冲覆盖影响。
+- 检测并展示同 BSS 无线直通卸载（`intra_flows`）状态、已安装流数与 UDP 计数。
 
-### PPE Flow Offload Table
-![PPE Flow Table](screenshots/ppe-flow-table.png)
+### 3. 实时转发驾驶舱与双模式拓扑
+- **4 项核心 KPI**：实时总吞吐 / 硬件卸载率、PPE 已绑定流数（IPv4 / IPv6 / 同 BSS）、PSE 与 QDMA0 SRAM 缓冲水位（含硬件 `WRED` 状态与 P7 队列状态）、CPU 软中断占比与丢包统计。
+- **双模式实时转发通路图**（纯 SVG CSS GPU 流动动画，无 60fps JS 逐帧负担）：
+  - **终端流量走向（默认）**：直观呈现 `外网 WAN / 内网直通 ⇄ PPE 硬件快车道 / Wi-Fi WED + NPU / CPU 慢车道 ⇄ 各在线终端`，点击任意终端可单独高亮其完整转发路径。
+  - **芯片端口视图**：动态呈现当前板卡启用的 `GDM1–GDM4 ⇄ PPE / PSE+QDMA0 / NPU ⇄ CDM1 / CPU / CDM2` 实时计数与速率。
+- **60 点实时趋势图**：支持切换 `吞吐 (Mbps)` / `包速率 (Kpps)` / `缓冲水位 (%)`，仅在每次轮询返回数据时重绘。
 
-## Features
+### 4. CDM4 / WDMA 多频无线与 PSE 队列矩阵
+- **CDM4 / WDMA（P7）**：显示 P7 队列深度（`IQ / OQ`）与真实停滞检测（`IQ >= 120 && OQ == 0`，避免将 NPU 正常回收帧误报为丢包）。
+- **多频无线自动适配**：检测到活跃 AP 射频时，在 `CDM4 / WDMA` 下自动并排展示 `2.4 GHz` / `5 GHz`（及 `6 GHz`）子卡，包含信道、频宽、发射功率、终端数、实时重传率与健康状态；纯有线板卡自动隐藏无线子卡。
+- **PSE 端口队列热力矩阵**：实时监控 `P0–P9` 队列深度与 `0x1fb50120+` 真实丢包计数，拥塞或丢包时高亮提示。
 
-### CPU Frequency Management
-- Current frequency display with visual bar graph
-- Governor selection (performance, ondemand, schedutil, etc.)
-- Max frequency selection from available OPP entries
-- Direct PLL overclock control (500-1600 MHz by default; the ceiling is `AIROHA_OC_MAX_MHZ` in the rpcd backend, and the page reads it rather than keeping its own copy) with hardware register programming
-- Overclock detection and warning for unstable frequencies
+### 5. 终端实时流量与 PPE 硬件流明细
+- **终端实时流量**：零内核数据面开销聚合 `/tmp/dhcp.leases`、`ip neigh`、`bridge fdb`、`iw station dump` 与 `ppe_entries`，实时展示每台在线终端的接入方式（如 `2.5G lan1`、`5G Wi-Fi · -52 dBm`）、加速通路、实时下行/上行速率及 `BND` 流数；点击任意终端可一键下钻筛选该设备的 PPE 流明细。
+- **PPE 硬件流明细**：`BND` 优先排序并按单流实时速率（`Δbytes / Δt`）排行，支持按类型（全部 / IPv4 / IPv6 / 同 BSS）、`仅 BND` 和关键字筛选；自动按 RFC 5952 压缩 IPv6 五元组，并结合 `smac_id` 与 `ip -6 neigh` 邻居表反查还原 IPv6 源 MAC 及 `PPPoE #` 标记。
 
-### NPU & Offload Engine
-- NPU firmware version (TLB format), clock frequency, core count
-- NPU load status (active/inactive) and reserved memory regions
-- WiFi token pool health indicator with in-flight count
-- PPE flow offload summary (bound / total entries)
-- Per-band WiFi status cards (2.4 GHz, 5 GHz, 6 GHz):
-  - Client count and link health indicator (Good / Fair / Poor)
-  - NPU vs DMA path badge
-  - TX retry rate percentage with color-coded thresholds
+### 6. 低开销与跨主题/移动端适配
+- **静态元数据缓存**：开机不变的 DT 拓扑、NPU 固件哈希与保留内存信息首次采集后缓存于 `/tmp/.airoha_npu_static.cache`，避免重复扫描固件与设备树。
+- **按需轮询**：支持 `3s / 5s / 10s` 刷新频率切换与手动暂停；浏览器切到后台或关闭页面后零 RPC、零硬件访问，对转发吞吐无影响。
+- **响应式与多主题**：完整适配桌面端与手机端（`< 768px` 自动切换纵向拓扑与堆叠卡片，零横向滚动）；所有 CSS 变量均带显式回退色，兼容 Argon（深/浅色）、Bootstrap 与 Material。
 
-### Frame Engine Visualization
-- **PSE Shared Buffer** usage bar (congestion indicator)
-- **GDM port cards** with live TX/RX packet counters and drop counts:
-  - GDM1: Internal Switch (1G LAN3/4)
-  - GDM2: WAN (USXGMII 10G)
-  - GDM4: LAN2 (USXGMII 10G)
-- **CDM offload ratio** bars — HW-forwarded (PPE) vs CPU-path packets
-- **PSE Port Queue Status** grid (P0-P9) with IQ/OQ queue depths and drop counts
+---
 
-### PPE Flow Offload Table
-- First 100 PPE entries with state (BND/UNB), type (IPv4/IPv6/L2B), 5-tuple, and MAC addresses
-- Auto-refreshes every 5 seconds
+## 依赖
 
-### Theme Support
-- Colors come from the custom properties LuCI themes export (`--background-color-*`, `--text-color-*`, `--primary/success/warn/error-color-*`), each with a literal fallback
-- Light and dark mode, and any palette or tint variant a theme offers, are handled by the theme rather than detected here
-- The stylesheet lives inside the view and every class and id is prefixed `airoha-npu-`, so it neither outlives the page nor collides with another app
+- OpenWrt / PonWrt / ImmortalWrt（LuCI 24.10+）
+- `@TARGET_airoha`
+- `jsonfilter`
+- BusyBox `devmem`（`CONFIG_BUSYBOX_CONFIG_DEVMEM=y`）——Frame Engine 寄存器与直接 PLL 超频需要；缺失时页面其余功能仍正常运行
+- `CONFIG_KERNEL_DEBUG_FS`——PPE 硬件流表与同 BSS 计数需要
+- `iw`（可选）——带无线射频的板卡用于展示 CDM4 2.4G / 5G 子卡与无线终端统计
 
-## Requirements
+---
 
-- OpenWrt with LuCI (24.10+)
-- Airoha target (`@TARGET_airoha`); the overclock control needs AN7581 or AN7583, which it detects from the device tree, and refuses to write anything on an unrecognised SoC
-- Optional: register access for the Frame Engine section and the CPU overclock, which needs two things a default build does not have: the busybox `devmem` applet (`CONFIG_BUSYBOX_CONFIG_DEVMEM=y`) and a kernel with `/dev/mem` (`CONFIG_KERNEL_DEVMEM=y`). Both are build-time options, so installing the package alone does not enable those two parts
-- Optional: PPE debugfs (`/sys/kernel/debug/ppe/entries`) for the flow offload table
-- Optional: WiFi token_info debugfs for per-band WiFi stats (`/sys/kernel/debug/ieee80211/phy0/mt76/token_info`)
-- Optional: [air_tools](https://github.com/merbanan/air_tools) scripts for additional Frame Engine debugging
+## 安装
 
-A missing source costs its own section; the rest of the page still renders.
-
-## Installation
-
-### From OpenWrt build
-
-The LuCI feed has to be installed first: the package build includes
-`feeds/luci/luci.mk`.
+### 编译进固件
 
 ```sh
-# Add to your build tree
-git clone https://github.com/rchen14b/luci-app-airoha-npu.git package/luci-app-airoha-npu
-
-# Enable in menuconfig
-make menuconfig
-# Navigate to: LuCI -> Applications -> luci-app-airoha-npu
-
-# Build
+git clone https://github.com/Enceka/luci-app-airoha-npu.git package/luci-app-airoha-npu
+make menuconfig   # LuCI -> Applications -> luci-app-airoha-npu (+ luci-i18n-airoha-npu-zh-cn)
 make package/luci-app-airoha-npu/compile V=s
 ```
 
-It can also be kept out of the build tree as its own feed, which keeps it
-out of images that do not ask for it:
+### 手动部署到路由器（调试用）
 
 ```sh
-# clone anywhere, then point a feed at the directory holding the clone
-git clone https://github.com/rchen14b/luci-app-airoha-npu.git ~/openwrt-feeds/luci-app-airoha-npu
-echo "src-link airoha $HOME/openwrt-feeds" >> feeds.conf
+scp -O root/usr/libexec/rpcd/luci.airoha_npu root@router:/usr/libexec/rpcd/
+scp -O root/usr/share/luci/menu.d/luci-app-airoha-npu.json root@router:/usr/share/luci/menu.d/
+scp -O root/usr/share/rpcd/acl.d/luci-app-airoha-npu.json root@router:/usr/share/rpcd/acl.d/
+scp -O root/etc/init.d/airoha-npu root@router:/etc/init.d/
+scp -O root/etc/uci-defaults/90-airoha-npu root@router:/etc/uci-defaults/
+scp -O htdocs/luci-static/resources/view/airoha_npu/status.js root@router:/www/luci-static/resources/view/airoha_npu/
 
-./scripts/feeds update airoha
-./scripts/feeds install luci-app-airoha-npu
+ssh root@router 'chmod +x /usr/libexec/rpcd/luci.airoha_npu /etc/init.d/airoha-npu /etc/uci-defaults/90-airoha-npu && rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/.airoha_npu_static.cache && /etc/init.d/airoha-npu enable && /etc/init.d/rpcd restart'
 ```
 
-### Manual install (dev)
+`luci.airoha_npu` 必须具备可执行权限，否则 `rpcd` 不会加载该脚本（前端报错 `-32000`）。
 
-```sh
-# Copy files to router
-scp root/usr/libexec/rpcd/luci.airoha_npu root@router:/usr/libexec/rpcd/
-scp root/usr/share/luci/menu.d/luci-app-airoha-npu.json root@router:/usr/share/luci/menu.d/
-scp root/usr/share/rpcd/acl.d/luci-app-airoha-npu.json root@router:/usr/share/rpcd/acl.d/
-scp htdocs/luci-static/resources/view/airoha_npu/status.js root@router:/www/luci-static/resources/view/airoha_npu/
+---
 
-# Set permissions and restart
-ssh root@router 'chmod +x /usr/libexec/rpcd/luci.airoha_npu && /etc/init.d/rpcd restart'
-```
+## 数据来源
 
-## Data Sources
+| 模块 | 数据来源 | 必需 |
+|------|----------|------|
+| NPU 状态与固件 | `/sys/bus/platform/drivers/airoha-npu/`、`/proc/device-tree`、`/proc/interrupts` | 是 |
+| 保留内存与 QDMA 池 | `/proc/device-tree/reserved-memory/`（回退 `dmesg` / `/proc/iomem`） | 否 |
+| CPU 频率与软中断 | `/sys/devices/system/cpu/cpufreq/policy0/`、`/proc/stat` | 是 |
+| CPU 温度 | `/sys/class/thermal/thermal_zone*/` | 否 |
+| 帧转发引擎与 QDMA0 | `devmem`（`0x1fb50xxx`–`0x1fb55xxx`）+ `/sys/class/net/*/statistics/` | devmem |
+| 多频无线与终端 | `iw dev`、`iw dev <iface> station dump` | 可选 |
+| 在线终端与映射 | `/tmp/dhcp.leases`、`ip neigh`、`bridge fdb show` | 否 |
+| PPE 流表与同 BSS | `/sys/kernel/debug/ppe/{entries,bind,intra_flows}` | debugfs |
+| 直接 PLL 超频 | `devmem`（EN7581 / AN7583 PLL 寄存器） | devmem |
 
-| Data | Source | Required |
-|------|--------|----------|
-| NPU status | `/sys/bus/platform/drivers/airoha-npu/`, `dmesg` | Yes |
-| CPU frequency | `/sys/devices/system/cpu/cpufreq/policy0/` | Yes |
-| Overclock PLL | `devmem` registers, per SoC: AN7581 0x1fa202b4/0x1fa202b8, AN7583 0x1fa202ac/0x1fa202b0/0x1fa202b8 | devmem |
-| PPE entries | `/sys/kernel/debug/ppe/{entries,bind}` | Optional |
-| WiFi token pool | `/sys/kernel/debug/ieee80211/phy0/mt76/token_info` | Optional |
-| WiFi station stats | `iw dev <iface> station dump` | Optional |
-| Frame Engine (GDM/CDM/PSE) | `devmem` registers (0x1fb50xxx-0x1fb53xxx) | devmem |
+---
 
-## Project Structure
+## RPC 方法
 
-```
-luci-app-airoha-npu/
-├── Makefile                                          # OpenWrt package build
-├── htdocs/
-│   └── luci-static/resources/view/airoha_npu/
-│       └── status.js                                 # LuCI JavaScript view
-├── root/
-│   └── usr/
-│       ├── libexec/rpcd/
-│       │   └── luci.airoha_npu                       # RPC backend (shell)
-│       └── share/
-│           ├── luci/menu.d/
-│           │   └── luci-app-airoha-npu.json          # Menu config
-│           └── rpcd/acl.d/
-│               └── luci-app-airoha-npu.json          # ACL permissions
-└── screenshots/
-```
+| 方法 | 说明 | 参数 |
+|------|------|------|
+| `getStatus` | NPU、CPU 频率/温度、保留内存、同 BSS 与 `smac_map`（复用静态缓存） | — |
+| `getFrameEngine` | PSE / GDM（含 64 位字节数）/ CDM / QDMA0 WRED、CPU 软中断、WAN、Wi-Fi 频段与终端 | — |
+| `getPpeEntries` | PPE 流表（BND 优先，含包/字节数、`smac_id`、PPPoE SID）、`v6_neigh` 与 `clients_meta` | — |
+| `setGovernor` | 切换调频策略并写入 `/etc/config/cpufreq` | `governor` |
+| `setMinFreq` | 设置最低频率并写入 `/etc/config/cpufreq` | `freq`（kHz） |
+| `setMaxFreq` | 设置最高频率并写入 `/etc/config/cpufreq` | `freq`（kHz） |
+| `setOverclock` | 直接写入 PLL 频率（带快照回滚，不持久化） | `freq_mhz` |
 
-## RPC Methods
+ACL 仅授予以上 ubus 方法，不向 Web 前端开放 `/dev/mem` 或 `/sys` 文件权限。
 
-| Method | Description | Parameters |
-|--------|-------------|------------|
-| `getStatus` | NPU, CPU, PPE summary | — |
-| `getPpeEntries` | PPE flow table (first 100) | — |
-| `getTokenInfo` | WiFi token pool & station stats | — |
-| `getFrameEngine` | PSE/GDM/CDM register counters | — |
-| `setGovernor` | Change CPU governor | `governor` |
-| `setMaxFreq` | Set CPU max frequency | `freq` (kHz) |
-| `setOverclock` | Direct PLL frequency set | `freq_mhz` |
+---
 
-## Version History
+## 版本历史
 
-### v1.0.1
-- Unified Frame Engine diagram with architectural layout matching AN7581 data paths
-- WiFi band cards moved into CDM4/WDMA section (reflects actual WiFi DMA path)
-- Added NPU and PPE Engine cards with live status and flow counts
-- Token pool and PPE flows removed from summary table (now in Frame Engine view)
-- Fixed GDM4 register addresses (0x2500, not 0x3500)
-- Improved compact WiFi band chip styling
+### v1.4.0
 
-### v1.0.0
-- CPU frequency management with governor and overclock controls
-- NPU & Offload Engine monitoring with WiFi band cards
-- Frame Engine visualization (GDM ports, CDM offload ratio, PSE queues)
-- PPE flow offload table with auto-refresh
-- Theme-adaptive dark/light mode detection
+- **独立演进架构**：从单板裁剪分支转向多板卡自适应驾驶舱，自动兼容有线与无线 Airoha AN7581 / AN7583 设备。
+- **后端性能优化与遥测扩展**：
+  - 引入 `/tmp/.airoha_npu_static.cache` 静态元数据缓存，显著降低重复轮询开销。
+  - 新增 DT/sysfs 动态 GDM1–GDM4 端口与 64 位字节统计、DT `reserved-memory`（NPU + QDMA 池档位）解析、MT7916 98K 固件短哈希、QDMA0 SRAM/WRED 与同 BSS 无线直通统计。
+  - 修正 QDMA0 `LMGR_INIT_CFG` 低 16 位解析与 `0x1fb50120+` 真实 PSE 丢包偏移，排除 P7 回收帧误报并新增 `IQ >= 120 && OQ == 0` 停滞检测。
+  - 新增 `/proc/stat` 软中断统计、自动 WAN 口识别、`iw dev` 多频无线子卡与终端统计、`ip -6 neigh` 邻居表反查及 `/tmp/dhcp.leases` / `bridge fdb` 客户端元数据。
+- **实时驾驶舱 UI 重构**：
+  - 顶部保留 CPU 频率/超频与 NPU 状态，新增 `3s / 5s / 10s` 轮询切换、4 项核心 KPI、双模式实时转发通路图（终端流量走向 / 芯片端口视图，纯 SVG GPU 流动动画）、60 点实时趋势图、`CDM4 / WDMA` 多频无线子卡与 9 格 PSE 热力矩阵。
+  - 新增「终端实时流量」与「PPE 硬件流明细」双视图（含单流实时速率、RFC 5952 IPv6 压缩、MAC 还原与点击下钻），全量适配移动端零横向滚动与多主题回退配色。
+- **本地化与 CI**：重命名 `.po` 文件为 `airoha-npu.po` 以匹配 OpenWrt `luci.mk`，补齐中/西双语翻译并增加 Shell 语法 CI 检查。
 
-## License
+### v1.3.1 及更早版本
 
-Apache-2.0
+- 沿袭并整合早期社区版本（`rchen14b`、`luanmuc`）的 CPU 频率持久化、AN7581/AN7583 双平台 PLL 超频与七寄存器回滚、热区温度匹配、Frame Engine 与基础 PPE 流表能力。
 
-## Author
+---
 
-Ryan Chen — Created for W1700K router (Airoha AN7581 + MT7996 BE19000)
+## 许可
+
+Apache-2.0，见 [LICENSE](LICENSE)。本项目源自早期社区同名开源项目（`rchen14b`、`luanmuc`），当前由本仓库独立维护并按 Apache-2.0 条款分发。

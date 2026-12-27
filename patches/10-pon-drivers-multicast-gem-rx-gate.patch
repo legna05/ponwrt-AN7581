@@ -133,16 +133,17 @@ index f747be0..11e4706 100644
  	airoha_xpon_controller_stop(xpon);
  }
 diff --git a/airoha-xpon/src/airoha-xpon-ploam.c b/airoha-xpon/src/airoha-xpon-ploam.c
-index fbab97e..8b662d1 100644
+index fbab97e..32febc3 100644
 --- a/airoha-xpon/src/airoha-xpon-ploam.c
 +++ b/airoha-xpon/src/airoha-xpon-ploam.c
-@@ -2,14 +2,48 @@
+@@ -2,14 +2,49 @@
  #include <linux/airoha-eth.h>
  #include <linux/delay.h>
  #include <linux/iopoll.h>
 +#include <linux/jiffies.h>
 +#include <linux/module.h>
  #include <linux/netdevice.h>
++#include <linux/rcupdate.h>
  #include <linux/random.h>
  #include <linux/overflow.h>
  #include <linux/unaligned.h>
@@ -185,7 +186,7 @@ index fbab97e..8b662d1 100644
  void airoha_xpon_disarm_upstream(struct airoha_xpon *xpon, const char *reason)
  {
  	int ret;
-@@ -104,6 +138,9 @@ void airoha_xpon_clear_assignment(struct airoha_xpon *xpon)
+@@ -104,6 +139,9 @@ void airoha_xpon_clear_assignment(struct airoha_xpon *xpon)
  	WRITE_ONCE(xpon->data_path.pending_count, 0);
  	atomic_set(&xpon->data_path_retry_pending, 0);
  	xpon->data_path.configured = false;
@@ -195,7 +196,7 @@ index fbab97e..8b662d1 100644
  }
  
  /*
-@@ -289,6 +326,292 @@ airoha_xpon_data_path_has_gem(const struct airoha_xpon_data_path_entry *entries,
+@@ -289,6 +327,330 @@ airoha_xpon_data_path_has_gem(const struct airoha_xpon_data_path_entry *entries,
  	return false;
  }
  
@@ -283,7 +284,7 @@ index fbab97e..8b662d1 100644
 +	return false;
 +}
 +
-+static bool airoha_xpon_pon_has_active_mcast(struct net_device *netdev)
++static bool airoha_xpon_dev_has_active_mcast(struct net_device *netdev)
 +{
 +	struct netdev_hw_addr *ha;
 +	bool active = false;
@@ -291,7 +292,6 @@ index fbab97e..8b662d1 100644
 +	if (!netdev)
 +		return false;
 +
-+	/* 8021q vlan_dev_set_rx_mode() syncs upper VLAN ->mc lists onto pon0->mc. */
 +	netif_addr_lock_bh(netdev);
 +	netdev_for_each_mc_addr(ha, netdev) {
 +		if (airoha_xpon_is_iptv_multicast_mac(ha->addr)) {
@@ -300,6 +300,45 @@ index fbab97e..8b662d1 100644
 +		}
 +	}
 +	netif_addr_unlock_bh(netdev);
++
++	return active;
++}
++
++static int airoha_xpon_upper_mcast_cb(struct net_device *upper,
++                                      struct netdev_nested_priv *priv)
++{
++	if (airoha_xpon_dev_has_active_mcast(upper)) {
++		*(bool *)priv->data = true;
++		return 1;
++	}
++
++	return 0;
++}
++
++static bool airoha_xpon_pon_has_active_mcast(struct net_device *netdev)
++{
++	bool active = false;
++	struct netdev_nested_priv priv = {
++		.data = &active,
++	};
++
++	if (!netdev)
++		return false;
++
++	/* Check pon0->mc first (covers pon0 and synced 8021q VLAN subinterfaces). */
++	if (airoha_xpon_dev_has_active_mcast(netdev))
++		return true;
++
++	/*
++	 * Walk all upper devices (e.g. pon0.45/pon0.50 -> br-iptv): Linux
++	 * bridges put member ports into allmulticast mode and do not sync
++	 * bridge->mc down to pon0->mc, so local listeners like rtp2httpd bound
++	 * to br-iptv only populate the bridge's multicast address list.
++	 */
++	rcu_read_lock();
++	netdev_walk_all_upper_dev_rcu(netdev, airoha_xpon_upper_mcast_cb,
++	                              &priv);
++	rcu_read_unlock();
 +
 +	return active;
 +}
@@ -488,7 +527,7 @@ index fbab97e..8b662d1 100644
  static int airoha_xpon_apply_data_paths_locked(
  	struct airoha_xpon *xpon,
  	const struct airoha_xpon_data_path_entry *requested, unsigned int count)
-@@ -297,12 +620,16 @@ static int airoha_xpon_apply_data_paths_locked(
+@@ -297,12 +659,16 @@ static int airoha_xpon_apply_data_paths_locked(
  	struct airoha_pon_flow_config flows[AIROHA_XPON_MAX_DATA_PATHS];
  	unsigned int flow_count = 0;
  	unsigned int i, j;
@@ -505,7 +544,7 @@ index fbab97e..8b662d1 100644
  	mutex_lock(&xpon->ploam_lock);
  	/*
  	 * Only PLOAM assigns non-default Alloc-IDs. The OMCI MIB survives
-@@ -337,15 +664,71 @@ static int airoha_xpon_apply_data_paths_locked(
+@@ -337,15 +703,71 @@ static int airoha_xpon_apply_data_paths_locked(
  	}
  	WRITE_ONCE(xpon->data_path.pending_count, 0);
  
@@ -581,7 +620,7 @@ index fbab97e..8b662d1 100644
  		flows[flow_count].tcont = next[i].tcont;
  		flows[flow_count].gem_id = next[i].gem_id;
  		flows[flow_count].vlan_id = next[i].vlan_id;
-@@ -383,8 +766,16 @@ static int airoha_xpon_apply_data_paths_locked(
+@@ -383,8 +805,16 @@ static int airoha_xpon_apply_data_paths_locked(
  		xpon->data_path.tcont = 0;
  	}
  	xpon->data_path.configured = true;
@@ -599,7 +638,7 @@ index fbab97e..8b662d1 100644
  
  out_ploam:
  	mutex_unlock(&xpon->ploam_lock);
-@@ -498,6 +889,9 @@ int airoha_xpon_clear_data_path(struct airoha_xpon *xpon)
+@@ -498,6 +928,9 @@ int airoha_xpon_clear_data_path(struct airoha_xpon *xpon)
  		xpon->data_path.gem_id = 0;
  		xpon->data_path.tcont = 0;
  		xpon->data_path.configured = false;

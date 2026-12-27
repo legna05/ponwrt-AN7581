@@ -147,10 +147,13 @@ for d in /sys/class/net/*; do
     tune_netdev "$(basename "$d")"
 done
 
-# 4. CPU performance、光猫进程 OOM 免疫及 cgroup 内存护栏
-for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-    [ -w "$g" ] && echo performance > "$g" 2>/dev/null || true
-done
+# 4. CPU 默认调频策略（若用户已在芯片状态/cpufreq 中配置则尊重用户选择）、光猫进程 OOM 免疫及 cgroup 内存护栏
+cpu_gov=$(uci -q get cpufreq.cpufreq.governor0 2>/dev/null || true)
+if [ -z "$cpu_gov" ]; then
+    for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+        [ -w "$g" ] && echo performance > "$g" 2>/dev/null || true
+    done
+fi
 for p in $(pgrep airoha-pond 2>/dev/null); do
     echo -1000 > "/proc/$p/oom_score_adj" 2>/dev/null || true
 done
@@ -168,8 +171,8 @@ if grep -qsw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
         echo +memory > /sys/fs/cgroup/services/tailscale/cgroup.subtree_control 2>/dev/null || true
     fi
 fi
-# 若用户按需安装了 tailscale，仅施加软内存高水位 (40MiB) 并取消激进硬杀限制，兼顾低占用与远程接入稳定性
-if command -v tailscale >/dev/null 2>&1; then
+# 若 tailscaled 正在运行，施加软内存高水位 (40MiB) 并取消激进硬杀限制，兼顾低占用与远程接入稳定性
+if pgrep -x tailscaled >/dev/null 2>&1; then
     if [ -d /sys/fs/cgroup/services/tailscale ]; then
         echo 41943040 > /sys/fs/cgroup/services/tailscale/memory.high 2>/dev/null || true
         echo max > /sys/fs/cgroup/services/tailscale/memory.max 2>/dev/null || true
